@@ -88,3 +88,9 @@ Download the candidate artifact within three days. In the extracted directory
 containing `build.json`, run `sha256sum -c sha256sums` on Linux. Inspect
 the revision, commit, image digests and `manifest.txt`. Treat PR artifacts
 as untrusted test output. Static checks cannot verify boot or flash layout.
+
+For 25.12.6 only, the build passes the
+[upstream APK tag parsing fix](https://github.com/openwrt/openwrt/commit/2781973f34246c3ec4a06977e5f974c200c397b4)
+as a GNU Make variable override. The build record identifies the fix.
+Remove this workaround when retiring 25.12.6. The offline regression test
+uses Make with synthetic tag data and requires no ImageBuilder.

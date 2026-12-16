@@ -123,3 +123,17 @@ def extract_builder(archive: Path, dest: Path) -> Path:
     for name, tool in tools.items():
         (builder / "staging_dir/host/bin" / name).symlink_to(tool)
     return builder
+
+
+# OpenWrt 25.12.6 misreads unrelated apk tags as part of an ABI suffix.
+ABI_FIX = "2781973f34246c3ec4a06977e5f974c200c397b4"
+
+
+def make_overrides(metadata: dict) -> list[str]:
+    if metadata["version"] != "25.12.6":
+        return []
+    metadata["imagebuilder_abi_fix"] = ABI_FIX
+    return [
+        "GetABISuffix=$(shell $(APK) query --fields tags --match provides $(1) "
+        r"| tr ' ' '\n' | grep '^openwrt:abiversion=' | cut -d= -f2)"
+    ]
