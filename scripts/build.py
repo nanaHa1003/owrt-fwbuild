@@ -9,7 +9,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from openwrt_builder.config import resolve
-from openwrt_builder.upstream import digest, extract_builder, fetch, make_overrides
+from openwrt_builder.upstream import apply_abi_fix, digest, extract_builder, fetch
 from openwrt_builder.validation import collect
 
 
@@ -45,6 +45,7 @@ def build(device: str) -> None:
         work = Path(folder).resolve()
         archive, metadata = fetch(work, config.upstream, inputs)
         builder = extract_builder(archive, work / "builder")
+        apply_abi_fix(builder, metadata)
         info = subprocess.check_output(["make", "info"], cwd=builder, text=True)
         if inputs["profile"] + ":" not in info.splitlines():
             raise ValueError("ImageBuilder did not list the configured profile")
@@ -57,7 +58,6 @@ def build(device: str) -> None:
             [
                 "make",
                 "image",
-                *make_overrides(metadata),
                 f"PROFILE={inputs['profile']}",
                 f"PACKAGES={' '.join(inputs['packages'])}",
                 f"ROOTFS_FILESYSTEM={inputs['firmware']['filesystem']}",

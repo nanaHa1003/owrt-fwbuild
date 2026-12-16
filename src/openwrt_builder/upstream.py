@@ -129,11 +129,16 @@ def extract_builder(archive: Path, dest: Path) -> Path:
 ABI_FIX = "2781973f34246c3ec4a06977e5f974c200c397b4"
 
 
-def make_overrides(metadata: dict) -> list[str]:
+def apply_abi_fix(builder: Path, metadata: dict) -> None:
     if metadata["version"] != "25.12.6":
-        return []
+        return
+    # The image target clears MAKEFLAGS before invoking the package submake.
+    makefile = builder / "Makefile"
+    content = makefile.read_text()
+    query = "define GetABISuffix\n$(shell $(APK) query --fields tags --match provides $(1) | "
+    original = query + "grep openwrt:abiversion | awk -F= '{print $$2; exit}')\nendef"
+    fixed = query + r"tr ' ' '\n' | grep '^openwrt:abiversion=' | cut -d= -f2)" + "\nendef"
+    if content.count(original) != 1:
+        raise ValueError("Unexpected GetABISuffix definition in ImageBuilder 25.12.6")
+    makefile.write_text(content.replace(original, fixed))
     metadata["imagebuilder_abi_fix"] = ABI_FIX
-    return [
-        "GetABISuffix=$(shell $(APK) query --fields tags --match provides $(1) "
-        r"| tr ' ' '\n' | grep '^openwrt:abiversion=' | cut -d= -f2)"
-    ]

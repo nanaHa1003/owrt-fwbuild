@@ -90,17 +90,24 @@ def test_builder_links(tmp_path, name, target, expected):
             upstream.extract_builder(archive, tmp_path / "out")
 
 
-def test_abi_override(tmp_path):
+def test_abi_fix(tmp_path):
     metadata = {"version": "25.12.6"}
-    # Exercise only the tag parser with a synthetic package query.
-    (tmp_path / "Makefile").write_text(
+    makefile = tmp_path / "Makefile"
+    makefile.write_text(
         "APK = echo openwrt:abiversion=123 openwrt:section=libs\n"
-        "all:\n\t@echo $(call GetABISuffix,example)\n"
+        "define GetABISuffix\n"
+        "$(shell $(APK) query --fields tags --match provides $(1) | "
+        "grep openwrt:abiversion | awk -F= '{print $$2; exit}')\nendef\n"
+        "all:\n\t@unset MAKEFLAGS; $(MAKE) -s query\n"
+        "query:\n\t@echo $(call GetABISuffix,example)\n"
     )
-    result = subprocess.check_output(
-        ["make", "-s", *upstream.make_overrides(metadata)], cwd=tmp_path, text=True
-    )
+    for version in ("SNAPSHOT", "25.12.7"):
+        original = makefile.read_bytes()
+        upstream.apply_abi_fix(tmp_path, {"version": version})
+        assert makefile.read_bytes() == original
+    upstream.apply_abi_fix(tmp_path, metadata)
+    result = subprocess.check_output(["make", "-s"], cwd=tmp_path, text=True)
     assert result.strip() == "123"
     assert metadata["imagebuilder_abi_fix"] == upstream.ABI_FIX
-    for version in ("SNAPSHOT", "25.12.7"):
-        assert upstream.make_overrides({"version": version}) == []
+    with pytest.raises(ValueError, match="Unexpected GetABISuffix"):
+        upstream.apply_abi_fix(tmp_path, metadata)
