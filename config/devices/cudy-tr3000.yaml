@@ -2,6 +2,7 @@ name: Cudy TR3000
 target: mediatek/filogic
 profile: cudy_tr3000-v1
 provisional: true
+build_enabled: false
 firmware:
   channel: stable
   filesystem: squashfs

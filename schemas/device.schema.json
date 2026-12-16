@@ -67,6 +67,11 @@
       "title": "Artifacts",
       "type": "array"
     },
+    "build_enabled": {
+      "default": true,
+      "title": "Build Enabled",
+      "type": "boolean"
+    },
     "features": {
       "items": {
         "pattern": "^[a-z0-9][a-z0-9_-]*$",

@@ -9,6 +9,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from openwrt_builder.config import resolve
+from openwrt_builder.models import Channel
 from openwrt_builder.upstream import apply_abi_fix, digest, extract_builder, fetch
 from openwrt_builder.validation import collect
 
@@ -28,14 +29,11 @@ def stage_files(root: Path, dest: Path, device: str, inputs: dict) -> None:
         target.chmod(metadata["mode"])
 
 
-def build(device: str) -> None:
+def build(device: str, channel: Channel) -> None:
     config = resolve(Path.cwd())
-    if device not in config.devices:
-        raise ValueError(f"Unknown device: {device}")
-    inputs = config.devices[device]
-    channel = inputs["firmware"]["channel"]
-    if channel == "snapshot" and os.environ.get("GITHUB_EVENT_NAME") != "workflow_dispatch":
-        raise ValueError("Snapshot builds require manual dispatch")
+    inputs = config.build_inputs(
+        device, channel, manual=os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch"
+    )
     if platform.system() != "Linux" or platform.machine() != "x86_64":
         raise ValueError("ImageBuilder requires Linux x86_64")
     run_id = os.environ["GITHUB_RUN_ID"]
@@ -76,6 +74,7 @@ def build(device: str) -> None:
             "profile": inputs["profile"],
             "provisional": inputs["provisional"],
             "channel": channel,
+            "configured_channel": config.devices[device]["firmware"]["channel"],
             **metadata,
             "git_sha": os.environ["GITHUB_SHA"],
             "run_id": run_id,
@@ -93,4 +92,6 @@ def build(device: str) -> None:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Build one configured test image on Linux.")
     parser.add_argument("--device", required=True)
-    build(parser.parse_args().device)
+    parser.add_argument("--channel", choices=["stable", "snapshot"], required=True)
+    args = parser.parse_args()
+    build(args.device, args.channel)

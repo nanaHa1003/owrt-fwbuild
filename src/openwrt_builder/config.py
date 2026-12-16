@@ -6,7 +6,7 @@ from pathlib import Path
 
 from ruamel.yaml import YAML, YAMLError
 
-from .models import ID_PATTERN, Device, Layer, Model, Upstream
+from .models import ID_PATTERN, Channel, Device, Layer, Model, Upstream
 
 
 def load[T: Model](path: Path, model: type[T]) -> T:
@@ -87,6 +87,16 @@ def merge_overlays(*layers: dict) -> dict:
 class Configuration:
     upstream: Upstream
     devices: dict[str, dict]
+
+    def build_inputs(self, device: str, channel: Channel, *, manual: bool) -> dict:
+        if device not in self.devices:
+            raise ValueError(f"Unknown device: {device}")
+        configured = self.devices[device]
+        if not configured["build_enabled"]:
+            raise ValueError(f"Builds disabled for {device}")
+        if channel == "snapshot" and not manual:
+            raise ValueError("Snapshot builds require manual dispatch")
+        return {**configured, "firmware": {**configured["firmware"], "channel": channel}}
 
 
 def resolve(root: Path) -> Configuration:
