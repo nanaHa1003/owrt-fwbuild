@@ -13,7 +13,7 @@ class Model(BaseModel):
 
 
 class Stable(Model):
-    version: str = Field(pattern=r"^[0-9]{2}\.[0-9]{2}\.[0-9]+$")
+    version: str = Field(pattern=r"^[0-9]{2}\.(0[1-9]|1[0-2])\.(0|[1-9][0-9]*)$")
     base_url: Literal["https://downloads.openwrt.org/releases"]
 
 
@@ -45,6 +45,7 @@ class Device(Layer):
     name: str = Field(min_length=1)
     target: str = Field(pattern=r"^[a-z0-9][a-z0-9_-]*/[a-z0-9][a-z0-9_-]*$")
     profile: str = Field(pattern=r"^[a-z0-9][a-z0-9_.-]*$")
+    build_enabled: bool = True
     provisional: bool = True
     firmware: Firmware
     features: list[Identifier] = Field(default_factory=list)

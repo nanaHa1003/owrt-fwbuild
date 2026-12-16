@@ -2,6 +2,7 @@ name: Radxa Rock Pi E
 target: rockchip/armv8
 profile: radxa_rock-pi-e
 provisional: true
+build_enabled: false
 firmware:
   channel: stable
   filesystem: squashfs

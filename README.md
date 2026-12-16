@@ -32,7 +32,7 @@ python scripts/plan.py --device bpi-r4-pro-4e
 python scripts/plan.py --device gl-mt6000 --channel snapshot
 ```
 
-The first command selects all stable devices. For comparisons, point
+The first command selects all enabled stable devices. For comparisons, point
 `--base` at a complete previous checkout with valid configuration. Both
 scripts accept `--root` for the current checkout. The planner compares
 resolved inputs including feature references, file hashes and modes.
@@ -73,10 +73,13 @@ hyphens, starting with a letter or digit. Set the stable version once in
 
 ## Hosted test candidates
 
-The **Firmware candidates** workflow tests affected GL-MT6000 stable inputs
-on pull requests. Once the workflow is on the default branch, use **Actions
-→ Firmware candidates → Run workflow** with `bpi-r4-pro-4e` for a manual
-snapshot or `gl-mt6000` for stable. Other devices remain outside the pilot.
+The **Firmware candidates** workflow uploads `plan.json` and runs a separate
+job for each selected device. Use **Actions → Firmware candidates → Run workflow**
+with `bpi-r4-pro-4e` for a manual snapshot or `gl-mt6000` for stable. Keep
+`channel` set to `configured` unless testing an override. The build record
+keeps both channels. Set `build_enabled: false` to validate a profile without
+building it, as for the TR3000 and Rock Pi E. The default is true.
+`provisional` records hardware uncertainty independently of build selection.
 
 Each Linux job checks the official usign signature on `sha256sums` against
 [OpenWrt's build key](https://github.com/openwrt/keyring/blob/master/usign/b5043e70f9a75cde),
@@ -94,3 +97,40 @@ For 25.12.6 only, the build applies the
 to the verified temporary Makefile. It requires an exact match and records the fix.
 Remove this workaround when retiring 25.12.6. The offline regression test
 uses Make with synthetic tag data and requires no ImageBuilder.
+
+## Stable updates
+
+The hosted Renovate app needs repository access before it can open PRs.
+`renovate.json` tracks final OpenWrt GitHub releases separately from Python
+and GitHub Actions updates. Keep the quoted `version` directly below
+`stable:` in `config/upstream.yaml`. Automatic merging is disabled.
+
+On a stable version change, PR planning checks the official `stable_version`,
+verifies signed checksums for target metadata and requires an ImageBuilder
+checksum for each target. Each enabled stable job verifies its archive before
+use. Downgrades, unknown stable releases and incomplete uploads fail. For
+incomplete uploads, rerun the failed jobs after the official files appear.
+To reproduce the online metadata check without building firmware, run
+
+```sh
+python scripts/plan.py --base ../previous-checkout --verify-update
+```
+
+If a snapshot profile appears in stable for the first time, its separate
+stable test job reports failures without blocking regular stable jobs.
+Review the plan summary, manifest and hardware results before changing
+`firmware.channel` in a separate PR. Retain a known-good snapshot privately.
+
+To check Renovate locally, use the Renovate CLI with a compatible Node.js
+runtime in a disposable Git checkout. Set an earlier stable patch in that
+checkout, commit the fixture locally and run the commands below. Provide a
+GitHub read token through `RENOVATE_GITHUB_COM_TOKEN` for release lookups.
+Keep tokens and debug logs out of Git.
+
+```sh
+renovate-config-validator --strict --no-global renovate.json
+LOG_LEVEL=debug renovate --platform=local --dry-run=lookup
+```
+
+Check the `openwrt/openwrt` entry for the expected `currentValue` and
+`newValue` without a leading `v`. A skipped lookup does not verify an update.

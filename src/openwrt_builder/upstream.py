@@ -3,6 +3,7 @@ import hashlib
 import json
 import re
 import shutil
+import sys
 import tarfile
 from pathlib import Path
 from urllib.request import urlopen
@@ -36,28 +37,33 @@ def digest(path: Path) -> str:
 
 
 def download(url: str, path: Path) -> None:
-    print(f"Fetching {url}", flush=True)
+    print(f"Fetching {url}", file=sys.stderr, flush=True)
     with urlopen(url, timeout=120) as response, path.open("xb") as stream:
         shutil.copyfileobj(response, stream)
 
 
-def verified_download(url: str, path: Path, sums: bytes) -> str:
+def signed_digest(path: Path, sums: bytes) -> str:
     pattern = rb"^([0-9a-f]{64}) [ *]" + re.escape(path.name.encode()) + rb"$"
     matches = re.findall(pattern, sums, re.MULTILINE)
     if len(matches) != 1:
         raise ValueError(f"Expected one signed checksum for {path.name}")
+    return matches[0].decode()
+
+
+def verified_download(url: str, path: Path, sums: bytes) -> str:
+    expected = signed_digest(path, sums)
     download(f"{url}/{path.name}", path)
     actual = digest(path)
-    if actual != matches[0].decode():
+    if actual != expected:
         raise ValueError(f"Checksum mismatch for {path.name}")
     return actual
 
 
-def fetch(work: Path, upstream: Upstream, inputs: dict) -> tuple[Path, dict]:
-    stable = inputs["firmware"]["channel"] == "stable"
+def target_index(
+    work: Path, upstream: Upstream, target: str, *, stable: bool
+) -> tuple[dict, str, Path, bytes]:
     version = upstream.stable.version if stable else "SNAPSHOT"
     base = f"{upstream.stable.base_url}/{version}" if stable else upstream.snapshot.base_url
-    target = inputs["target"]
     url = f"{base}/targets/{target}"
     for name in ("sha256sums", "sha256sums.sig"):
         download(f"{url}/{name}", work / name)
@@ -66,17 +72,30 @@ def fetch(work: Path, upstream: Upstream, inputs: dict) -> tuple[Path, dict]:
     profiles = work / "profiles.json"
     verified_download(url, profiles, sums)
     index = json.loads(profiles.read_bytes())
-    if index["version_number"] != version or index["target"] != target:
-        raise ValueError("Target or version mismatch")
-    profile = inputs["profile"]
-    if profile not in index["profiles"]:
-        raise ValueError(f"Unsupported profile: {profile}")
+    if (
+        not isinstance(index, dict)
+        or index.get("version_number") != version
+        or index.get("target") != target
+        or not isinstance(index.get("profiles"), dict)
+    ):
+        raise ValueError(f"Invalid or mismatched profile index for {target} {version}")
     suffix = target.replace("/", "-")
     prefix = f"{version}-" if stable else ""
     archive = work / f"openwrt-imagebuilder-{prefix}{suffix}.Linux-x86_64.tar.zst"
+    signed_digest(archive, sums)
+    return index, url, archive, sums
+
+
+def fetch(work: Path, upstream: Upstream, inputs: dict) -> tuple[Path, dict]:
+    index, url, archive, sums = target_index(
+        work, upstream, inputs["target"], stable=inputs["firmware"]["channel"] == "stable"
+    )
+    profile = inputs["profile"]
+    if profile not in index["profiles"]:
+        raise ValueError(f"Unsupported profile: {profile}")
     checksum = verified_download(url, archive, sums)
     return archive, {
-        "version": version,
+        "version": index["version_number"],
         "revision": index["version_code"],
         "imagebuilder_sha256": checksum,
         "image_prefix": index["profiles"][profile]["image_prefix"],

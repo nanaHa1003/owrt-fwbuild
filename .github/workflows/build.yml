@@ -7,14 +7,22 @@ on:
         description: Configured device ID
         required: true
         type: string
+      channel:
+        description: Test channel
+        type: choice
+        default: configured
+        options: [configured, stable, snapshot]
 
 permissions:
   contents: read
 
 jobs:
-  candidate:
+  plan:
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 10
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      count: ${{ steps.plan.outputs.count }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -29,41 +37,67 @@ jobs:
         with:
           python-version: "3.15"
       - run: python -m pip install -e .
-      - name: Select a test candidate
+      - name: Plan firmware candidates
         id: plan
         env:
           REQUEST: ${{ inputs.device }}
+          CHANNEL: ${{ inputs.channel }}
         run: |
           if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
-            python scripts/plan.py --device "$REQUEST" > plan.json
-          elif [[ -d work/base/config ]]; then
-            python scripts/plan.py --base work/base > plan.json
+            python scripts/plan.py --device "$REQUEST" --channel "$CHANNEL" > plan.json
           else
-            python scripts/plan.py > plan.json
+            python scripts/plan.py --base work/base --verify-update > plan.json
           fi
           cat plan.json
-          jq -r '.manual_snapshots[] | "Manual snapshot available for \(.)"' plan.json >> "$GITHUB_STEP_SUMMARY"
-          jq -r '.matrix.include[] | select(
-            (.device == "gl-mt6000" and .channel == "stable") or
-            (.device == "bpi-r4-pro-4e" and .channel == "snapshot" and env.GITHUB_EVENT_NAME == "workflow_dispatch")
-          ) | "device=\(.device)"' plan.json >> "$GITHUB_OUTPUT"
-      - name: Reject devices outside the pilot
-        if: github.event_name == 'workflow_dispatch' && !steps.plan.outputs.device
-        run: exit 1
+          echo "matrix=$(jq -c '.matrix | .include |= map({device,channel,migration})' plan.json)" >> "$GITHUB_OUTPUT"
+          echo "count=$(jq '.matrix.include | length' plan.json)" >> "$GITHUB_OUTPUT"
+          {
+            echo '### Firmware plan'
+            echo '| Device | Stable support | Decision |'
+            echo '| --- | --- | --- |'
+            jq -r '. as $p | .reasons | to_entries[] |
+              "| \(.key) | \($p.stable_support[.key] // "-") | \(.value) |"' plan.json
+            jq -r '.manual_snapshots[] | "Manual snapshot available for \(.)"' plan.json
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: firmware-plan
+          path: plan.json
+          retention-days: 3
+
+  candidate:
+    needs: plan
+    if: needs.plan.outputs.count != '0'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    name: ${{ matrix.device }} (${{ matrix.channel }})
+    continue-on-error: ${{ matrix.migration }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.15"
+      - run: python -m pip install -e .
       - name: Install ImageBuilder prerequisites
-        if: steps.plan.outputs.device
         run: |
           sudo apt-get update
           sudo apt-get install -y build-essential file gawk gettext libncurses-dev libssl-dev rsync unzip wget xxd xsltproc zlib1g-dev zstd
       - name: Build and verify candidate
-        if: steps.plan.outputs.device
         env:
-          DEVICE: ${{ steps.plan.outputs.device }}
-        run: python scripts/build.py --device "$DEVICE"
+          DEVICE: ${{ matrix.device }}
+          CHANNEL: ${{ matrix.channel }}
+        run: python scripts/build.py --device "$DEVICE" --channel "$CHANNEL"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: steps.plan.outputs.device
         with:
-          name: candidate-${{ steps.plan.outputs.device }}
+          name: candidate-${{ matrix.device }}
           path: dist/
           if-no-files-found: error
           retention-days: 3
+      - name: Report failed stable migration test
+        if: failure() && matrix.migration
+        run: echo '::warning::Stable migration candidate failed. Keep the configured snapshot.'

@@ -1,8 +1,10 @@
 import json
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from .config import Configuration, resolve
 from .models import Channel
+from .upstream import download, target_index
 
 
 def core_inputs(root: Path) -> dict[Path, bytes]:
@@ -33,10 +35,46 @@ def stable_support(config: Configuration, targets: Path | None) -> dict[str, str
     }
 
 
+def update_support(current: Configuration, previous: Configuration) -> tuple[dict, set[str]]:
+    version = current.upstream.stable.version
+    with TemporaryDirectory() as folder:
+        work = Path(folder)
+        versions = work / "versions.json"
+        download("https://downloads.openwrt.org/.versions.json", versions)
+        if json.loads(versions.read_bytes()).get("stable_version") != version:
+            raise ValueError(f"OpenWrt does not list {version} as the current stable release")
+        targets = work / "current"
+        snapshots = {
+            key: item
+            for key, item in current.devices.items()
+            if item["firmware"]["channel"] == "snapshot" and item["build_enabled"]
+        }
+        for target in sorted({item["target"] for item in current.devices.values()}):
+            path = targets / target
+            path.mkdir(parents=True)
+            target_index(path, current.upstream, target, stable=True)
+        support = stable_support(current, targets)
+        candidates = set()
+        old_profiles = {}
+        for key, item in snapshots.items():
+            if support[key] != "supported":
+                continue
+            target = item["target"]
+            if target not in old_profiles:
+                path = work / "previous" / target
+                path.mkdir(parents=True)
+                index, *_ = target_index(path, previous.upstream, target, stable=True)
+                old_profiles[target] = index["profiles"]
+            if item["profile"] not in old_profiles[target]:
+                candidates.add(key)
+    return support, candidates
+
+
 def plan(
     root: Path,
     *,
     stable_targets: Path | None = None,
+    verify_update: bool = False,
     base: Path | None = None,
     device: str | None = None,
     channel: Channel | None = None,
@@ -48,13 +86,29 @@ def plan(
         raise ValueError("A channel override requires --device")
     previous = resolve(base) if base and not device else None
     core_changed = previous is not None and core_inputs(root) != core_inputs(base)
-    support = stable_support(current, stable_targets)
+    if verify_update and (not previous or stable_targets):
+        raise ValueError("--verify-update requires --base and official indexes")
+    version = current.upstream.stable.version
+    old_version = previous.upstream.stable.version if previous else version
+    if tuple(map(int, version.split("."))) < tuple(map(int, old_version.split("."))):
+        raise ValueError(f"Stable downgrade rejected: {old_version} to {version}")
+    updated = version != old_version
+    candidates = set()
+    if verify_update and updated:
+        support, candidates = update_support(current, previous)
+    else:
+        support = stable_support(current, stable_targets)
     include = []
     reasons = {}
     reminders = []
     for key, inputs in current.devices.items():
         configured = inputs["firmware"]["channel"]
-        selected = channel or configured
+        if not inputs["build_enabled"]:
+            if key == device:
+                raise ValueError(f"Builds disabled for {key}")
+            reasons[key] = "disabled"
+            continue
+        selected = "stable" if key in candidates else channel or configured
         if (
             (device is None or key == device)
             and selected == "stable"
@@ -66,6 +120,8 @@ def plan(
                 reasons[key] = "not_requested"
                 continue
             reason = "manual"
+        elif key in candidates:
+            reason = "new_stable_support"
         elif previous is None:
             reason = "initial"
         elif previous.devices.get(key) != inputs:
@@ -86,6 +142,7 @@ def plan(
             {
                 "device": key,
                 "channel": selected,
+                "migration": key in candidates,
                 "version": current.upstream.stable.version if selected == "stable" else None,
                 "provisional": inputs["provisional"],
             }
@@ -98,4 +155,5 @@ def plan(
         "reasons": reasons,
         "manual_snapshots": reminders,
         "stable_support": support,
+        "stable_update": updated,
     }
