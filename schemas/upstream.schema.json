@@ -1,0 +1,55 @@
+{
+  "$defs": {
+    "Snapshot": {
+      "additionalProperties": false,
+      "properties": {
+        "base_url": {
+          "const": "https://downloads.openwrt.org/snapshots",
+          "title": "Base Url",
+          "type": "string"
+        }
+      },
+      "required": [
+        "base_url"
+      ],
+      "title": "Snapshot",
+      "type": "object"
+    },
+    "Stable": {
+      "additionalProperties": false,
+      "properties": {
+        "base_url": {
+          "const": "https://downloads.openwrt.org/releases",
+          "title": "Base Url",
+          "type": "string"
+        },
+        "version": {
+          "pattern": "^[0-9]{2}\\.[0-9]{2}\\.[0-9]+$",
+          "title": "Version",
+          "type": "string"
+        }
+      },
+      "required": [
+        "version",
+        "base_url"
+      ],
+      "title": "Stable",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "snapshot": {
+      "$ref": "#/$defs/Snapshot"
+    },
+    "stable": {
+      "$ref": "#/$defs/Stable"
+    }
+  },
+  "required": [
+    "stable",
+    "snapshot"
+  ],
+  "title": "Upstream",
+  "type": "object"
+}

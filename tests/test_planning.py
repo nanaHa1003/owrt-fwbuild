@@ -1,0 +1,124 @@
+import json
+import subprocess
+import sys
+from shutil import copytree
+
+import pytest
+
+from openwrt_builder.planning import plan
+
+STABLE = ["cudy-tr3000", "gl-mt6000", "rock-pi-e"]
+SNAPSHOT = "bpi-r4-pro-4e"
+
+
+@pytest.fixture
+def base(root):
+    return copytree(root / "config", root / "previous/config").parent
+
+
+def selected(result):
+    return [item["device"] for item in result["matrix"]["include"]]
+
+
+@pytest.mark.parametrize(
+    "path,content,expected,manual",
+    [
+        ("README.md", "Documentation", [], []),
+        ("config/common.yaml", "# Comment\npackages: [luci]", [], []),
+        ("config/common.yaml", "packages: [luci, tcpdump]", STABLE, [SNAPSHOT]),
+        ("config/features/monitoring.yaml", "packages: [top]", STABLE[1:], [SNAPSHOT]),
+        ("overlays/devices/gl-mt6000/etc/example", "test", ["gl-mt6000"], []),
+        ("overlays/features/monitoring/etc/example", "test", STABLE[1:], [SNAPSHOT]),
+        ("src/openwrt_builder/config.py", "# Change", STABLE, [SNAPSHOT]),
+    ],
+)
+def test_changes(root, base, path, content, expected, manual):
+    target = root / path
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(content)
+    result = plan(root, base=base)
+    assert selected(result) == expected
+    assert result["manual_snapshots"] == manual
+
+
+def test_device_change(root, base):
+    with (root / "config/devices/cudy-tr3000.yaml").open("a") as stream:
+        stream.write("packages: [htop]\n")
+    assert selected(plan(root, base=base)) == ["cudy-tr3000"]
+
+
+@pytest.mark.parametrize("rename", [True, False])
+def test_removed_feature(root, base, rename):
+    feature = root / "config/features/monitoring.yaml"
+    if rename:
+        feature.rename(feature.with_name("stats.yaml"))
+    else:
+        feature.unlink()
+    for path in (root / "config/devices").glob("*.yaml"):
+        path.write_text(path.read_text().replace("[monitoring]", "[stats]" if rename else "[]"))
+    result = plan(root, base=base)
+    assert selected(result) == STABLE[1:]
+    assert result["manual_snapshots"] == [SNAPSHOT]
+
+
+def test_stable_update(root, base):
+    path = root / "config/upstream.yaml"
+    path.write_text(path.read_text().replace("25.12.6", "25.12.7"))
+    result = plan(root, base=base)
+    assert selected(result) == STABLE
+    assert result["reasons"][SNAPSHOT] == "unchanged"
+
+
+def test_manual(root):
+    assert selected(plan(root)) == STABLE
+    result = plan(root, device=SNAPSHOT)
+    assert selected(result) == [SNAPSHOT]
+    assert result["matrix"]["include"][0]["channel"] == "snapshot"
+    override = plan(root, device=SNAPSHOT, channel="stable")
+    assert override["matrix"]["include"][0]["channel"] == "stable"
+    assert selected(plan(root)) == STABLE
+
+
+@pytest.mark.parametrize("args", [["--device", "missing"], ["--channel", "snapshot"]])
+def test_invalid_request(args):
+    run = subprocess.run([sys.executable, "scripts/plan.py", *args], capture_output=True)
+    assert run.returncode == 2
+    assert not run.stdout
+    assert b"error:" in run.stderr
+
+
+@pytest.mark.parametrize("script,key", [("validate_config", "devices"), ("plan", "matrix")])
+def test_json(script, key):
+    output = subprocess.check_output([sys.executable, f"scripts/{script}.py"])
+    assert key in json.loads(output)
+
+
+def test_local_stable_index(root):
+    targets = root / "targets"
+    path = targets / "test/target/profiles.json"
+    path.parent.mkdir(parents=True)
+    index = {
+        "target": "test/target",
+        "version_number": "25.12.6",
+        "profiles": {f"test_{key}": {} for key in STABLE},
+    }
+    path.write_text(json.dumps(index))
+    assert plan(root, stable_targets=targets)["stable_support"][SNAPSHOT] == "unsupported"
+    with pytest.raises(ValueError, match="Unsupported stable profile"):
+        plan(root, stable_targets=targets, device=SNAPSHOT, channel="stable")
+    index["profiles"][f"test_{SNAPSHOT}"] = {}
+    path.write_text(json.dumps(index))
+    result = plan(root, stable_targets=targets)
+    assert result["stable_support"][SNAPSHOT] == "supported"
+    assert selected(result) == STABLE
+    index["version_number"] = "25.12.5"
+    path.write_text(json.dumps(index))
+    with pytest.raises(ValueError, match="mismatched"):
+        plan(root, stable_targets=targets)
+
+
+def test_added_and_removed_devices(root, base):
+    (root / "config/devices/gl-mt6000.yaml").rename(root / "config/devices/new.yaml")
+    result = plan(root, base=base)
+    assert selected(result) == ["new"]
+    assert result["reasons"]["gl-mt6000"] == "removed"

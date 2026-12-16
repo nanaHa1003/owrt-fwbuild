@@ -1,0 +1,11 @@
+name: GL.iNet GL-MT6000
+target: mediatek/filogic
+profile: glinet_gl-mt6000
+provisional: true
+firmware:
+  channel: stable
+  filesystem: squashfs
+features: [monitoring]
+artifacts:
+  - type: sysupgrade
+    pattern: "*-squashfs-sysupgrade.bin"

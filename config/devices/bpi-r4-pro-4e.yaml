@@ -1,0 +1,13 @@
+name: Banana Pi R4 Pro 4E
+target: mediatek/filogic
+profile: bananapi_bpi-r4-pro-4e
+provisional: true
+firmware:
+  channel: snapshot
+  filesystem: squashfs
+features: [monitoring]
+artifacts:
+  - type: sysupgrade
+    pattern: "*-squashfs-sysupgrade.itb"
+  - type: sdcard
+    pattern: "*-sdcard.img.gz"
