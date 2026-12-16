@@ -1,7 +1,7 @@
 # OpenWrt firmware planning
 
-Validate public ImageBuilder inputs and plan builds offline. This repository
-does not yet download ImageBuilder, build firmware, or deploy images.
+Validate public ImageBuilder inputs and plan builds offline. GitHub Actions
+builds short-lived test candidates. No workflow publishes or deploys images.
 
 ## Setup and checks
 
@@ -70,3 +70,21 @@ hyphens, starting with a letter or digit. Set the stable version once in
   upstream metadata, ImageBuilder and the board before use. Confirm TR3000
   revision, flash and U-Boot layout, and Rock Pi E revision, boot medium
   and filesystem. The R4 Pro 4E SD card artifact is for recovery.
+
+## Hosted test candidates
+
+The **Firmware candidates** workflow tests affected GL-MT6000 stable inputs
+on pull requests. Once the workflow is on the default branch, use **Actions
+→ Firmware candidates → Run workflow** with `bpi-r4-pro-4e` for a manual
+snapshot or `gl-mt6000` for stable. Other devices remain outside the pilot.
+
+Each Linux job checks the official usign signature on `sha256sums` against
+[OpenWrt's build key](https://github.com/openwrt/keyring/blob/master/usign/b5043e70f9a75cde),
+then verifies the profile index and ImageBuilder archive. A changed signing
+key needs independent review. If snapshot inputs rotate, retry the entire
+job with fresh inputs. Snapshot package feeds remain mutable.
+
+Download the candidate artifact within three days. In the extracted directory
+containing `build.json`, run `sha256sum -c sha256sums` on Linux. Inspect
+the revision, commit, image digests and `manifest.txt`. Treat PR artifacts
+as untrusted test output. Static checks cannot verify boot or flash layout.
