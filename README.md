@@ -1,7 +1,8 @@
-# OpenWrt firmware planning
+# OpenWrt firmware builds
 
 Validate public ImageBuilder inputs and plan builds offline. GitHub Actions
-builds short-lived test candidates. No workflow publishes or deploys images.
+builds test candidates. Release publishing is disabled by default.
+Deployment stays outside this repository.
 
 ## Setup and checks
 
@@ -87,7 +88,7 @@ then verifies the profile index and ImageBuilder archive. A changed signing
 key needs independent review. If snapshot inputs rotate, retry the entire
 job with fresh inputs. Snapshot package feeds remain mutable.
 
-Download the candidate artifact within three days. In the extracted directory
+Download PR candidates within three days and other candidates within 14 days. In the extracted directory
 containing `build.json`, run `sha256sum -c sha256sums` on Linux. Inspect
 the revision, commit, image digests and `manifest.txt`. Treat PR artifacts
 as untrusted test output. Static checks cannot verify boot or flash layout.
@@ -134,3 +135,60 @@ LOG_LEVEL=debug renovate --platform=local --dry-run=lookup
 
 Check the `openwrt/openwrt` entry for the expected `currentValue` and
 `newValue` without a leading `v`. A skipped lookup does not verify an update.
+
+## Releases
+
+With GitHub CLI authenticated, use these read-only commands in the repository
+root after activating the virtual environment. Replace `./candidate` with the
+directory containing the downloaded build record.
+
+```sh
+python scripts/baseline.py --device gl-mt6000 --channel stable
+python scripts/publish.py ./candidate --device gl-mt6000
+python scripts/cleanup.py
+```
+
+The preview checks the complete bundle and proposes a tag. Stable tags look
+like `gl-mt6000/v25.12.6-build.1`. Snapshot prereleases use tags such as
+`bpi-r4-pro-4e/snapshot-r39419-5e5b4b3dbe-build.1`. Numbers advance per
+device and upstream version or revision. Select downloads by device, channel
+and image type. A repository-wide latest release cannot identify the device.
+
+Each bundle contains the images listed in `build.json`, the installed
+`manifest.txt`, `validation.json`, `diff.json` and `sha256sums`. The first
+comparison reports a null baseline. Later jobs compare package versions
+using ImageBuilder's APK tool and report image sizes against the newest
+matching release published by `github-actions[bot]`. Baseline asset digests
+must match GitHub's metadata. Package feeds can change between builds even
+when the upstream version stays fixed.
+
+### Enable publishing
+
+Review source distribution obligations, branch access and tag permissions
+before enabling releases. Anyone able to push to main can change what gets
+published. The workflow checks the branch name and current commit without
+requiring branch protection. Provisional images are labeled as unverified.
+
+In **Settings → Secrets and variables → Actions → Variables**, set the
+repository variable `RELEASES_ENABLED` to `true` to enable both paths below.
+Remove it to disable future publication.
+
+- Pushes to main rebuild affected stable devices at the merged commit.
+  Pull requests and migration tests never publish.
+- Under **Actions → Firmware candidates → Run workflow**, choose main, a
+  device and the configured channel. Select `publish` explicitly. A channel
+  override is test-only. The optional reason becomes public build metadata.
+
+Only the publish job has write access. It verifies the same run and attempt,
+reserves a new tag, uploads verified files to a draft and checks the uploaded
+digests before publishing. A failed upload may leave a tag or draft. Inspect
+the failed run and draft before retrying. Rerun the entire workflow to create
+a fresh candidate. Existing tags are never moved or reused.
+
+### Preview retention
+
+Run **Actions → Preview firmware retention** to list older releases for
+review. The policy keeps the newest five stable and three snapshot releases
+per device. This workflow only reads GitHub. It never removes releases or
+tags. Confirm private backups of deployed and recovery images before any
+future deletion.

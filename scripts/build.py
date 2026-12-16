@@ -8,6 +8,7 @@ import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
 
+from openwrt_builder.comparison import compare
 from openwrt_builder.config import resolve
 from openwrt_builder.models import Channel
 from openwrt_builder.upstream import apply_abi_fix, digest, extract_builder, fetch
@@ -29,7 +30,8 @@ def stage_files(root: Path, dest: Path, device: str, inputs: dict) -> None:
         target.chmod(metadata["mode"])
 
 
-def build(device: str, channel: Channel) -> None:
+def build(device: str, channel: Channel, baseline: Path) -> None:
+    previous = json.loads(baseline.read_bytes())
     config = resolve(Path.cwd())
     inputs = config.build_inputs(
         device, channel, manual=os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch"
@@ -78,6 +80,8 @@ def build(device: str, channel: Channel) -> None:
             **metadata,
             "git_sha": os.environ["GITHUB_SHA"],
             "run_id": run_id,
+            "run_attempt": os.environ["GITHUB_RUN_ATTEMPT"],
+            "reason": os.environ.get("BUILD_REASON", ""),
             "trigger": os.environ["GITHUB_EVENT_NAME"],
             "timestamp": datetime.now(UTC).isoformat(),
             "artifacts": artifacts,
@@ -85,6 +89,26 @@ def build(device: str, channel: Channel) -> None:
         summary = json.dumps(record, indent=2, sort_keys=True)
         print(summary)
         (dest / "build.json").write_text(summary + "\n")
+        changes = compare(
+            previous,
+            (dest / "manifest.txt").read_text(),
+            artifacts,
+            builder / "staging_dir/host/bin/apk",
+        )
+        validation = {
+            "passed": True,
+            "verified": [
+                "upstream_signature",
+                "input_checksums",
+                "profile",
+                "revision",
+                "package_changes",
+                "required_artifacts",
+            ],
+            "hardware_tested": False,
+        }
+        for name, data in (("diff.json", changes), ("validation.json", validation)):
+            (dest / name).write_text(json.dumps(data, indent=2, sort_keys=True) + "\n")
         checksums = "".join(f"{digest(p)}  {p.name}\n" for p in sorted(dest.iterdir()))
         (dest / "sha256sums").write_text(checksums)
 
@@ -93,5 +117,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Build one configured test image on Linux.")
     parser.add_argument("--device", required=True)
     parser.add_argument("--channel", choices=["stable", "snapshot"], required=True)
+    parser.add_argument("--baseline", type=Path, required=True)
     args = parser.parse_args()
-    build(args.device, args.channel)
+    build(args.device, args.channel, args.baseline)
