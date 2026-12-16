@@ -3,6 +3,7 @@ import hashlib
 import json
 import re
 import shutil
+import tarfile
 from pathlib import Path
 from urllib.request import urlopen
 
@@ -80,3 +81,30 @@ def fetch(work: Path, upstream: Upstream, inputs: dict) -> tuple[Path, dict]:
         "imagebuilder_sha256": checksum,
         "image_prefix": index["profiles"][profile]["image_prefix"],
     }
+
+
+def extract_builder(archive: Path, dest: Path) -> Path:
+    # Restore system tool links only after all archive writes have finished.
+    tools = {}
+
+    def filter_member(member: tarfile.TarInfo, directory: str) -> tarfile.TarInfo | None:
+        path = Path(member.name)
+        link = Path(member.linkname)
+        if (
+            member.issym()
+            and link.is_absolute()
+            and len(path.parts) == 5
+            and path.parts[1:4] == ("staging_dir", "host", "bin")
+            and link.parent in (Path("/bin"), Path("/usr/bin"))
+            and link.is_file()
+        ):
+            tools[path.name] = link
+            return None
+        return tarfile.data_filter(member, directory)
+
+    with tarfile.open(archive) as bundle:
+        bundle.extractall(dest, filter=filter_member)
+    (builder,) = dest.iterdir()
+    for name, tool in tools.items():
+        (builder / "staging_dir/host/bin" / name).symlink_to(tool)
+    return builder

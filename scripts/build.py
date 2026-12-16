@@ -4,13 +4,12 @@ import os
 import platform
 import shutil
 import subprocess
-import tarfile
 import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
 
 from openwrt_builder.config import resolve
-from openwrt_builder.upstream import digest, fetch
+from openwrt_builder.upstream import digest, extract_builder, fetch
 from openwrt_builder.validation import collect
 
 
@@ -45,9 +44,7 @@ def build(device: str) -> None:
     with tempfile.TemporaryDirectory() as folder:
         work = Path(folder).resolve()
         archive, metadata = fetch(work, config.upstream, inputs)
-        with tarfile.open(archive) as bundle:
-            bundle.extractall(work / "builder", filter="data")
-        (builder,) = (work / "builder").iterdir()
+        builder = extract_builder(archive, work / "builder")
         info = subprocess.check_output(["make", "info"], cwd=builder, text=True)
         if inputs["profile"] + ":" not in info.splitlines():
             raise ValueError("ImageBuilder did not list the configured profile")

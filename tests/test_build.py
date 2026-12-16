@@ -1,5 +1,6 @@
 import base64
 import json
+import tarfile
 
 import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
@@ -57,3 +58,25 @@ def test_candidate_files(tmp_path):
     (tmp_path / "profiles.json").write_text(json.dumps({"target": "other"}))
     with pytest.raises(ValueError, match="metadata mismatch"):
         collect(tmp_path, dest, {**inputs, "target": "test"}, metadata)
+
+
+@pytest.mark.parametrize(
+    "target", ["/usr/bin/diff", "/etc/passwd", "../../../../../../outside"]
+)
+def test_builder_links(tmp_path, target):
+    archive = tmp_path / "builder.tar"
+    with tarfile.open(archive, "w") as bundle:
+        directory = tarfile.TarInfo("builder/staging_dir/host/bin")
+        directory.type = tarfile.DIRTYPE
+        directory.mode = 0o755
+        bundle.addfile(directory)
+        link = tarfile.TarInfo(f"{directory.name}/diff")
+        link.type = tarfile.SYMTYPE
+        link.linkname = target
+        bundle.addfile(link)
+    if target == "/usr/bin/diff":
+        builder = upstream.extract_builder(archive, tmp_path / "out")
+        assert (builder / "staging_dir/host/bin/diff").samefile(target)
+    else:
+        with pytest.raises(tarfile.FilterError):
+            upstream.extract_builder(archive, tmp_path / "out")
