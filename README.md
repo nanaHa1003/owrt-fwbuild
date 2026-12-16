@@ -67,10 +67,55 @@ hyphens, starting with a letter or digit. Set the stable version once in
   or `overlays/devices/<id>/` relative to the firmware root. For example,
   `overlays/common/etc/example` maps to `/etc/example`. Only regular files
   and directories are allowed. Duplicate files must match in bytes and mode.
-- All four examples are provisional test inputs. Verify the profile against
-  upstream metadata, ImageBuilder and the board before use. Confirm TR3000
-  revision, flash and U-Boot layout, and Rock Pi E revision, boot medium
-  and filesystem. The R4 Pro 4E SD card artifact is for recovery.
+
+### Verify hardware before enabling a device
+
+All four examples are provisional. On a running OpenWrt device, use these
+read-only commands from any directory. Keep the output private.
+
+```sh
+ubus call system board | jsonfilter -e '@.model' -e '@.board_name' -e '@.rootfs_type'
+tr '\000' '\n' < /proc/device-tree/compatible
+cat /proc/mtd
+awk '$2 == "/" || $2 == "/rom" || $2 == "/overlay" {print $1, $2, $3}' /proc/mounts
+```
+
+Check the printed model, board name, compatible strings and filesystem.
+MTD partition sizes do not establish total flash capacity. A missing MTD
+table on a block device or an overlay mount can leave the boot medium
+unresolved. Check the board label, storage and bootloader history directly.
+
+| Device | Evidence to verify |
+| --- | --- |
+| GL-MT6000 | Match the board to `glinet_gl-mt6000` and confirm the installed flash layout. |
+| TR3000 | Verify each unit has 256 MB of flash, the R103 identifier and the stock partition layout. |
+| Rock Pi E | Confirm the board revision, SoC, boot medium and filesystem. RAM size alone cannot identify the board. |
+| R4 Pro 4E | Confirm storage and boot selection. Validate PHY and SFP WAN separately on hardware. |
+
+Compare the exact profile key, `supported_devices` and `images` in the selected
+release's `profiles.json`. For example, the 25.12.6
+[Filogic index](https://downloads.openwrt.org/releases/25.12.6/targets/mediatek/filogic/profiles.json)
+lists `cudy_tr3000-v1` and `cudy_tr3000-256mb-v1` with different sysupgrade
+binaries. The `cudy_tr3000-v1-ubootmod` profile uses an ITB. The
+[Rockchip index](https://downloads.openwrt.org/releases/25.12.6/targets/rockchip/armv8/profiles.json)
+lists both ext4 and squashfs images for each Rock Pi E variant.
+
+The provisional TR3000 profile expects `cudy,tr3000-256mb-v1` or `R103`.
+The standard V1 lists `cudy,tr3000-v1` and `R47`. The
+[Filogic image definitions](https://github.com/openwrt/openwrt/blob/v25.12.6/target/linux/mediatek/image/filogic.mk)
+give these profiles different image size limits. On Rock Pi E, check
+`radxa,rock-pi-e` versus `radxa,rock-pi-e-v3` against the physical board.
+Both [Rockchip profiles](https://github.com/openwrt/openwrt/blob/v25.12.6/target/linux/rockchip/image/armv8.mk)
+use RK3328. A running image can report its own device tree, so confirm
+the printed board revision as well.
+
+Keep ambiguous devices disabled. Give incompatible variants separate IDs.
+Once confirmed, update the profile, filesystem and artifact pattern together,
+enable the device in its YAML file, and run validation and planning before
+opening a PR. Review the candidate and the runner's ImageBuilder profile
+check. With publishing enabled, merging an enabled stable profile can
+publish an image even when `provisional` is true. Confirm the intended
+release scope before merging.
 
 ## Hosted test candidates
 
@@ -88,10 +133,33 @@ then verifies the profile index and ImageBuilder archive. A changed signing
 key needs independent review. If snapshot inputs rotate, retry the entire
 job with fresh inputs. Snapshot package feeds remain mutable.
 
-Download PR candidates within three days and other candidates within 14 days. In the extracted directory
-containing `build.json`, run `sha256sum -c sha256sums` on Linux. Inspect
+Download PR candidates within three days and other candidates within 14 days.
+In the extracted directory containing `build.json`, run
+`sha256sum -c sha256sums` on Linux. Inspect
 the revision, commit, image digests and `manifest.txt`. Treat PR artifacts
 as untrusted test output. Static checks cannot verify boot or flash layout.
+
+### Retry and recovery
+
+In **Actions → Firmware candidates**, open the failed run and inspect the
+first failing step. Retry transient download failures from a fresh job.
+For a signature, profile, manifest or image mismatch, stop and investigate
+the inputs. Never bypass these checks. If publication failed, rerun the
+whole workflow so the candidate and publisher share the same attempt.
+
+The main branch rebuilds affected stable devices after merge. Even identical package
+lists do not guarantee identical image bytes. Verify the exact candidate
+or release you intend to use and keep a known-good copy privately with
+its manifest, checksums and a separate configuration backup.
+
+Use only the matching sysupgrade artifact for routine upgrade evaluation.
+On the target OpenWrt device, replace the example file name in
+`sysupgrade -T /tmp/firmware.bin` with the actual image name to check
+compatibility without flashing. Stop on failure. Success
+does not verify boot, retained settings or network access. Keep a tested
+recovery path before changing storage. The R4 Pro 4E SD card image is for
+recovery. Changing between eMMC and microSD requires manual intervention.
+Do not assume automatic rollback.
 
 For 25.12.6 only, the build applies the
 [upstream APK tag parsing fix](https://github.com/openwrt/openwrt/commit/2781973f34246c3ec4a06977e5f974c200c397b4)
