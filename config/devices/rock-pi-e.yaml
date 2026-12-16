@@ -1,0 +1,11 @@
+name: Radxa Rock Pi E
+target: rockchip/armv8
+profile: radxa_rock-pi-e
+provisional: true
+firmware:
+  channel: stable
+  filesystem: squashfs
+features: [monitoring]
+artifacts:
+  - type: sysupgrade
+    pattern: "*-squashfs-sysupgrade.img.gz"

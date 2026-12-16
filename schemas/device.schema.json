@@ -1,0 +1,119 @@
+{
+  "$defs": {
+    "Artifact": {
+      "additionalProperties": false,
+      "properties": {
+        "pattern": {
+          "pattern": "^\\*-[a-z0-9._-]+$",
+          "title": "Pattern",
+          "type": "string"
+        },
+        "required": {
+          "default": true,
+          "title": "Required",
+          "type": "boolean"
+        },
+        "type": {
+          "enum": [
+            "sysupgrade",
+            "sdcard"
+          ],
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "pattern"
+      ],
+      "title": "Artifact",
+      "type": "object"
+    },
+    "Firmware": {
+      "additionalProperties": false,
+      "properties": {
+        "channel": {
+          "enum": [
+            "stable",
+            "snapshot"
+          ],
+          "title": "Channel",
+          "type": "string"
+        },
+        "filesystem": {
+          "enum": [
+            "ext4",
+            "squashfs"
+          ],
+          "title": "Filesystem",
+          "type": "string"
+        }
+      },
+      "required": [
+        "channel",
+        "filesystem"
+      ],
+      "title": "Firmware",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "artifacts": {
+      "items": {
+        "$ref": "#/$defs/Artifact"
+      },
+      "minItems": 1,
+      "title": "Artifacts",
+      "type": "array"
+    },
+    "features": {
+      "items": {
+        "pattern": "^[a-z0-9][a-z0-9_-]*$",
+        "type": "string"
+      },
+      "title": "Features",
+      "type": "array"
+    },
+    "firmware": {
+      "$ref": "#/$defs/Firmware"
+    },
+    "name": {
+      "minLength": 1,
+      "title": "Name",
+      "type": "string"
+    },
+    "packages": {
+      "items": {
+        "pattern": "^-?[A-Za-z0-9][A-Za-z0-9+._-]*$",
+        "type": "string"
+      },
+      "title": "Packages",
+      "type": "array"
+    },
+    "profile": {
+      "pattern": "^[a-z0-9][a-z0-9_.-]*$",
+      "title": "Profile",
+      "type": "string"
+    },
+    "provisional": {
+      "default": true,
+      "title": "Provisional",
+      "type": "boolean"
+    },
+    "target": {
+      "pattern": "^[a-z0-9][a-z0-9_-]*/[a-z0-9][a-z0-9_-]*$",
+      "title": "Target",
+      "type": "string"
+    }
+  },
+  "required": [
+    "name",
+    "target",
+    "profile",
+    "firmware",
+    "artifacts"
+  ],
+  "title": "Device",
+  "type": "object"
+}

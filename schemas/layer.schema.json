@@ -1,0 +1,15 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "packages": {
+      "items": {
+        "pattern": "^-?[A-Za-z0-9][A-Za-z0-9+._-]*$",
+        "type": "string"
+      },
+      "title": "Packages",
+      "type": "array"
+    }
+  },
+  "title": "Layer",
+  "type": "object"
+}
