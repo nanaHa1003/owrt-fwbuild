@@ -61,22 +61,29 @@ def test_candidate_files(tmp_path):
 
 
 @pytest.mark.parametrize(
-    "target", ["/usr/bin/diff", "/etc/passwd", "../../../../../../outside"]
+    "name,target,expected",
+    [
+        ("diff", "/usr/bin/diff", "/usr/bin/diff"),
+        ("python3", "/opt/venv/bin/python3.9", "/usr/bin/python3"),
+        ("gcc", "/builder/build/ccache_cc.sh", "/usr/bin/gcc"),
+        ("diff", "/etc/passwd", None),
+        ("diff", "../../../../../../outside", None),
+    ],
 )
-def test_builder_links(tmp_path, target):
+def test_builder_links(tmp_path, name, target, expected):
     archive = tmp_path / "builder.tar"
     with tarfile.open(archive, "w") as bundle:
         directory = tarfile.TarInfo("builder/staging_dir/host/bin")
         directory.type = tarfile.DIRTYPE
         directory.mode = 0o755
         bundle.addfile(directory)
-        link = tarfile.TarInfo(f"{directory.name}/diff")
+        link = tarfile.TarInfo(f"{directory.name}/{name}")
         link.type = tarfile.SYMTYPE
         link.linkname = target
         bundle.addfile(link)
-    if target == "/usr/bin/diff":
+    if expected:
         builder = upstream.extract_builder(archive, tmp_path / "out")
-        assert (builder / "staging_dir/host/bin/diff").samefile(target)
+        assert (builder / "staging_dir/host/bin" / name).samefile(expected)
     else:
         with pytest.raises(tarfile.FilterError):
             upstream.extract_builder(archive, tmp_path / "out")

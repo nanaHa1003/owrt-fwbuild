@@ -86,6 +86,13 @@ def fetch(work: Path, upstream: Upstream, inputs: dict) -> tuple[Path, dict]:
 def extract_builder(archive: Path, dest: Path) -> Path:
     # Restore system tool links only after all archive writes have finished.
     tools = {}
+    # Replace paths specific to the OpenWrt build farm with runner equivalents.
+    replacements = {
+        ("gcc", "ccache_cc.sh"): "gcc",
+        ("g++", "ccache_cxx.sh"): "g++",
+        ("ldconfig", "noop.sh"): "true",
+        ("xxd", "xxdi.pl"): "xxd",
+    }
 
     def filter_member(member: tarfile.TarInfo, directory: str) -> tarfile.TarInfo | None:
         path = Path(member.name)
@@ -95,9 +102,17 @@ def extract_builder(archive: Path, dest: Path) -> Path:
             and link.is_absolute()
             and len(path.parts) == 5
             and path.parts[1:4] == ("staging_dir", "host", "bin")
-            and link.parent in (Path("/bin"), Path("/usr/bin"))
-            and link.is_file()
         ):
+            if path.name in {"python", "python3"} and re.fullmatch(
+                r"python3(\.\d+)?", link.name
+            ):
+                link = Path("/usr/bin/python3")
+            elif replacement := replacements.get((path.name, link.name)):
+                link = Path("/usr/bin") / replacement
+            elif link.parent not in (Path("/bin"), Path("/usr/bin")):
+                raise tarfile.AbsoluteLinkError(member)
+            if not link.is_file():
+                raise ValueError(f"Missing host tool: {link}")
             tools[path.name] = link
             return None
         return tarfile.data_filter(member, directory)
