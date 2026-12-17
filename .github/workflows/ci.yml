@@ -21,3 +21,35 @@ jobs:
       - run: python scripts/generate_schemas.py --check
       - run: python scripts/validate_config.py
       - run: python -m pytest
+
+  renovate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Check for changes to Renovate inputs
+        id: changes
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          set -euo pipefail
+          validate=true
+          if [[ -n "$BASE_SHA" ]] && git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null; then
+            if git diff --quiet "$BASE_SHA" HEAD -- renovate.json '.github/workflows/*.yml' '.github/workflows/*.yaml' \
+              config/upstream.yaml 'config/external/*.yaml' pyproject.toml; then
+              validate=false
+            fi
+          fi
+          echo "validate=$validate" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        if: steps.changes.outputs.validate == 'true'
+        with:
+          node-version: '24.x'
+          check-latest: true
+          package-manager-cache: false
+      - name: Validate the Renovate repository configuration
+        if: steps.changes.outputs.validate == 'true'
+        run: npx --yes --package=renovate@45.38.0 -- renovate-config-validator --strict --no-global renovate.json

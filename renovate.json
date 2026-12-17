@@ -1,11 +1,25 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": [
+    "config:recommended",
+    "helpers:pinGitHubActionDigests",
+    ":configMigration"
+  ],
+  "timezone": "Asia/Taipei",
   "automerge": false,
-  "enabledManagers": ["custom.regex", "pep621", "github-actions"],
+  "prConcurrentLimit": 5,
+  "prHourlyLimit": 2,
+  "enabledManagers": [
+    "custom.regex",
+    "pep621",
+    "github-actions"
+  ],
   "customManagers": [
     {
       "customType": "regex",
-      "managerFilePatterns": ["/^config/upstream[.]yaml$/"],
+      "managerFilePatterns": [
+        "/^config/upstream[.]yaml$/"
+      ],
       "matchStrings": [
         "(?:^|\\n)stable:[ \\t]*\\r?\\n  version: \"(?<currentValue>[0-9]{2}[.](?:0[1-9]|1[0-2])[.](?:0|[1-9][0-9]*))\""
       ],
@@ -25,11 +39,106 @@
       "datasourceTemplate": "github-releases",
       "extractVersionTemplate": "^v(?<version>[0-9]+\\.[0-9]+\\.[0-9]+)$",
       "versioningTemplate": "semver"
+    },
+    {
+      "customType": "regex",
+      "description": "Track the Renovate CLI used to validate repository configuration",
+      "managerFilePatterns": [
+        "/^\\.github/workflows/ci\\.yml$/"
+      ],
+      "matchStrings": [
+        "(?:^|\\s)--package(?:=|[ \\t]+)renovate@(?<currentValue>\\d+\\.\\d+\\.\\d+)(?:[ \\t]+)--[ \\t]+renovate-config-validator\\b"
+      ],
+      "depNameTemplate": "renovate",
+      "datasourceTemplate": "npm",
+      "versioningTemplate": "npm"
     }
   ],
   "packageRules": [
-    {"matchPackageNames": ["jerrykuku/luci-theme-argon", "upx/upx"], "ignoreUnstable": true, "automerge": false},
-    {"matchManagers": ["pep621"], "groupName": "Python dependencies"},
-    {"matchManagers": ["github-actions"], "groupName": "GitHub Actions"}
+    {
+      "description": "Keep OpenWrt patch releases separate from new release series",
+      "matchPackageNames": [
+        "openwrt/openwrt"
+      ],
+      "separateMinorPatch": true,
+      "separateMajorMinor": true
+    },
+    {
+      "description": "Request approval before opening PRs for new OpenWrt release series",
+      "matchPackageNames": [
+        "openwrt/openwrt"
+      ],
+      "matchUpdateTypes": [
+        "major",
+        "minor"
+      ],
+      "dependencyDashboardApproval": true
+    },
+    {
+      "description": "Review external assets and refresh all related pins",
+      "matchPackageNames": [
+        "jerrykuku/luci-theme-argon",
+        "upx/upx"
+      ],
+      "ignoreUnstable": true,
+      "prBodyNotes": [
+        "This proposal updates the release tag only. Validation will fail until the full pin is refreshed.",
+        "Review the upstream release and follow `docs/packages.md` to refresh the pin with `scripts/refresh_external.py`. Verify the asset and checksums before merging."
+      ]
+    },
+    {
+      "matchManagers": [
+        "pep621"
+      ],
+      "groupName": "Python dependencies",
+      "matchUpdateTypes": [
+        "minor",
+        "patch"
+      ]
+    },
+    {
+      "matchManagers": [
+        "github-actions"
+      ],
+      "groupName": "GitHub Actions",
+      "matchUpdateTypes": [
+        "minor",
+        "patch",
+        "digest"
+      ]
+    },
+    {
+      "description": "Open Renovate CLI updates on Monday mornings in Taipei",
+      "matchManagers": [
+        "custom.regex"
+      ],
+      "matchDatasources": [
+        "npm"
+      ],
+      "matchPackageNames": [
+        "renovate"
+      ],
+      "schedule": [
+        "* 0-5 * * 1"
+      ],
+      "ignoreUnstable": true,
+      "updateNotScheduled": false
+    },
+    {
+      "description": "Require dashboard approval for Renovate CLI major upgrades",
+      "matchManagers": [
+        "custom.regex"
+      ],
+      "matchDatasources": [
+        "npm"
+      ],
+      "matchPackageNames": [
+        "renovate"
+      ],
+      "matchUpdateTypes": [
+        "major"
+      ],
+      "dependencyDashboardApproval": true
+    }
   ]
 }
