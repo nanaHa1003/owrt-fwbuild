@@ -1,1 +1,19 @@
-packages: [luci]
+packages:
+  - luci-ssl
+  - openssh-sftp-server
+  - bash
+  - nano
+  - curl
+  - wget-ssl
+  - jq
+  - rsync
+  - zoneinfo-asia
+  - ip-full
+  - ip-bridge
+  - ethtool-full
+  - tcpdump
+  - iperf3
+  - mtr-json
+  - bind-dig
+  - lldpd
+  - luci-app-lldpd

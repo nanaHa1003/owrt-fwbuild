@@ -12,6 +12,7 @@ from pathlib import Path
 from openwrt_builder.comparison import compare
 from openwrt_builder.config import resolve
 from openwrt_builder.fit import validate_media
+from openwrt_builder.inventory import check_capabilities, check_root, disabled_services
 from openwrt_builder.models import Channel
 from openwrt_builder.upstream import apply_abi_fix, digest, extract_builder, fetch
 from openwrt_builder.validation import collect
@@ -63,6 +64,7 @@ def build(device: str, channel: Channel, baseline: Path) -> None:
                 f"PROFILE={inputs['profile']}",
                 f"PACKAGES={' '.join(inputs['packages'])}",
                 f"FILES={files}",
+                "DISABLED_SERVICES=" + " ".join(disabled_services(inputs["packages"])),
                 f"BIN_DIR={output}",
             ],
             cwd=builder,
@@ -72,6 +74,9 @@ def build(device: str, channel: Channel, baseline: Path) -> None:
         print(json.dumps({"generated_files": generated}), flush=True)
         dest.mkdir(parents=True)
         artifacts, installed = collect(output, dest, inputs, metadata)
+        (root,) = builder.glob("build_dir/target-*/root-" + inputs["target"].split("/")[0])
+        check_capabilities(installed, inputs["packages"])
+        inventory = check_root(root, inputs["packages"])
         try:
             media = validate_media(inputs["profile"], dest, artifacts)
         except (ValueError, OSError, EOFError, zlib.error) as exc:
@@ -86,6 +91,7 @@ def build(device: str, channel: Channel, baseline: Path) -> None:
             "profile": inputs["profile"],
             "filesystem": inputs["firmware"]["filesystem"],
             "generated_files": generated,
+            "inventory": inventory,
             "provisional": inputs["provisional"],
             "build_enabled": inputs["build_enabled"],
             "release_member": os.environ["RELEASE_MEMBER"] == "true",

@@ -1,1 +1,1 @@
-packages: [htop]
+packages: [htop, lsof, strace]

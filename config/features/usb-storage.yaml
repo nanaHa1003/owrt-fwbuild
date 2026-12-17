@@ -1,0 +1,9 @@
+packages:
+  - block-mount
+  - kmod-usb-storage
+  - kmod-usb-storage-uas
+  - kmod-fs-ext4
+  - kmod-fs-exfat
+  - e2fsprogs
+  - lsblk
+  - smartmontools

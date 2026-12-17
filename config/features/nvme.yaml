@@ -1,0 +1,1 @@
+packages: [kmod-nvme, nvme-cli, block-mount, kmod-fs-ext4, e2fsprogs, lsblk, gdisk, smartmontools]

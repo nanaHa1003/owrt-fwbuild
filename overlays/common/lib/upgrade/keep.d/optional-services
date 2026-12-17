@@ -1,0 +1,6 @@
+# Keep explicit enablement on configuration-preserving sysupgrades.
+/etc/rc.d/[SK][0-9][0-9]lldpd
+/etc/rc.d/[SK][0-9][0-9]netbird
+/etc/rc.d/[SK][0-9][0-9]travelmate
+/etc/rc.d/[SK][0-9][0-9]avahi-daemon
+/etc/rc.d/[SK][0-9][0-9]usbmuxd
