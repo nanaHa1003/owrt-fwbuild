@@ -323,6 +323,7 @@ def plan(
         "release": {
             "trigger": trigger,
             "members": members,
+            "preview_members": stable if full_stable and not publish else [],
             "eligible_stable": stable,
             "excluded": exclusions,
             "incremental": incremental,

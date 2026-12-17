@@ -154,7 +154,11 @@ as untrusted test output. Static checks cannot verify boot or flash layout.
 ### Retry and recovery
 
 In **Actions → Firmware candidates**, open the failed run and inspect the
-first failing step. Retry transient download failures from a fresh job.
+first failing step. For a transient failure, choose **Re-run all jobs**.
+Each attempt needs its own signed metadata, for example
+`pin-25.12.6-mediatek-filogic-2` for attempt 2. Retrying a candidate alone
+increments the attempt without rerunning preparation, so that pin may be
+missing even with a warm archive cache. Never substitute an earlier pin.
 For a signature, profile, manifest or image mismatch, stop and investigate
 the inputs. Never bypass these checks. If publication failed, rerun the
 whole workflow so the candidate and publisher share the same attempt.
@@ -195,7 +199,7 @@ On a stable version change, PR planning checks the official `stable_version`,
 verifies signed checksums for target metadata and requires an ImageBuilder
 checksum for each target. Each enabled stable job verifies its archive before
 use. Downgrades, unknown stable releases and incomplete uploads fail. For
-incomplete uploads, rerun the failed jobs after the official files appear.
+incomplete uploads, rerun all jobs after the official files appear.
 To reproduce the online metadata check without building firmware, run
 
 ```sh
@@ -245,7 +249,8 @@ Each candidate contains the images listed in `build.json`, the installed
 `manifest.txt`, `validation.json`, `diff.json` and `sha256sums`. Baselines
 use the newest matching bot release including older device-specific stable
 tags. An absent device falls back to older entries. Corrupt metadata fails
-the build. Without a baseline the comparison reports null. Inspect package
+the build. Both manifests require unique `name - version` lines. The first
+build also validates the entire manifest before reporting a null baseline. Inspect package
 changes and image sizes because feeds can change between builds.
 
 ### Publication policy
@@ -265,9 +270,26 @@ are reported separately. Pull requests never publish.
   explicitly choose `publish` for a full release. An empty set writes nothing.
   Alternatively request one configured snapshot explicitly for a prerelease.
   A single stable device or override is always candidate-only.
-- To inspect a full set before upload, run `python scripts/publish.py DIR`
-  in a trusted workflow environment with one extracted bundle per subdirectory
-  and the same event and checks as publication. It defaults to dry run.
+- A first promotion (changing only `provisional` to false) or an artifact
+  rule change selects the affected candidate without triggering publication.
+  For a release after review, explicitly request a new full stable publication.
+
+### Preview the complete stable set
+
+In **Actions → Firmware candidates → Run workflow**, select main, leave
+`device` blank, select `full_stable`, keep `channel` at `configured` and
+leave `publish` unchecked. This works with publication disabled. Inspect
+`release.preview_members` in the plan. A legitimately empty set skips the
+build and preview with a summary. A missing expected member fails the run.
+
+After checks pass, the read-only preview verifies the current attempt's
+candidate bundles and signed pins. Download `stable-preview-<attempt>`
+for `release.json` (null tag), device-prefixed metadata and `sha256sums`.
+To check the complete inventory on Linux, copy only the named images from
+the same attempt's candidate artifacts into the extracted preview directory
+and run `sha256sum -c sha256sums` there. The preview omits duplicate firmware
+uploads. Its build records retain `release_member: false`. Publication always
+requires a fresh full build. Never edit flags or checksums.
 
 Only the serialized publishing job has write access. It rechecks the
 configuration and main HEAD, requires one complete set from this run and

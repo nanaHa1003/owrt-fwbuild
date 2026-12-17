@@ -207,6 +207,10 @@ def test_manual_publication_policy(root, verified):
     assert selected(plan(root, device=STABLE[0], **args)) == STABLE[:1]
     assert not plan(root, device=SNAPSHOT, **args)["release"]["members"]
     assert plan(root, device=SNAPSHOT, publish=True, **args)["release"]["members"] == [SNAPSHOT]
+    preview = plan(root, full_stable=True, **args)
+    assert preview["release"]["preview_members"] == STABLE
+    assert not preview["release"]["members"]
+    assert not any(row["publish"] for row in preview["matrix"]["include"])
     assert plan(root, full_stable=True, publish=True, **args)["release"]["members"] == STABLE
     with pytest.raises(ValueError, match="Partial"):
         plan(root, device=STABLE[0], publish=True, **args)
