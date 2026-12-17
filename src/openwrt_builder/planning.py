@@ -274,7 +274,14 @@ def plan(
             or updated
             or any(
                 current.devices[key][field] != previous.devices.get(key, {}).get(field)
-                for field in ("target", "profile", "firmware", "packages", "overlays")
+                for field in (
+                    "target",
+                    "profile",
+                    "firmware",
+                    "packages",
+                    "external_packages",
+                    "overlays",
+                )
             )
         )
         for key in stable

@@ -1,0 +1,10 @@
+kind: executable
+repository: upx/upx
+tag: v5.3.1
+asset: upx-5.3.1-arm64_linux.tar.xz
+sha256: e227cff8f0458b9754c9fa8747d094237b34be0ad5466d6fc89d7cee542963a8
+architecture: aarch64
+member: upx-5.3.1-arm64_linux/upx
+destination: /usr/bin/upx
+mode: "0755"
+executable_sha256: d07ae3136e54eb25c5681e78a3bc206d7858570338dec8e741149f983663b7de
