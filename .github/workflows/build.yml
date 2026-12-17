@@ -160,9 +160,12 @@ jobs:
         with:
           python-version: "3.15"
       - run: python -m pip install -e .
-      - name: Check the pinned command in an isolated ARM64 container
+      - name: Verify the pinned ARM64 command
+        env:
+          RELEASE_METADATA_TOKEN: ${{ github.token }}
         run: |
           python - <<'PYTHON'
+          import os
           from pathlib import Path
           from openwrt_builder.config import load
           from openwrt_builder.external import verified_asset
@@ -171,9 +174,11 @@ jobs:
           pin = load(Path("config/external/upx.yaml"), External).root
           path = Path("work/upx")
           path.parent.mkdir(exist_ok=True)
-          path.write_bytes(verified_asset(pin))
+          path.write_bytes(verified_asset(pin, token=os.environ["RELEASE_METADATA_TOKEN"]))
           path.chmod(0o755)
           PYTHON
+      - name: Check the pinned command in an isolated ARM64 container
+        run: |
           image=$(tar -C work -cf - upx | docker import -)
           version=$(docker run --rm --read-only --user 65534 --cap-drop ALL --network none \
             --security-opt no-new-privileges "$image" /upx --version)
@@ -227,6 +232,7 @@ jobs:
         run: python scripts/baseline.py --device "$DEVICE" --channel "$CHANNEL" > "$RUNNER_TEMP/baseline.json"
       - name: Build and verify candidate
         env:
+          RELEASE_METADATA_TOKEN: ${{ github.token }}
           RELEASE_MEMBER: ${{ matrix.publish }}
           MIGRATION: ${{ matrix.migration }}
           REQUESTED_CHANNEL: ${{ inputs.channel || 'configured' }}

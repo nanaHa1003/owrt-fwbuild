@@ -77,6 +77,8 @@ def stage_files(root: Path, dest: Path, device: str, inputs: dict) -> None:
 
 
 def build(device: str, channel: Channel, baseline: Path) -> None:
+    # Remove the workflow credential before starting any builder subprocess.
+    token = os.environ.pop("RELEASE_METADATA_TOKEN", None)
     previous = json.loads(baseline.read_bytes())
     config = resolve(Path.cwd())
     inputs = config.build_inputs(
@@ -105,7 +107,7 @@ def build(device: str, channel: Channel, baseline: Path) -> None:
             stage_files(Path("overlays"), files, device, inputs)
             pins = inputs["external_packages"]
             stage = "external_inputs"
-            extra = stage_external(pins, builder, files, metadata["architecture"])
+            extra = stage_external(pins, builder, files, metadata["architecture"], token=token)
             stage = "image"
             output = work / "output"
             subprocess.run(

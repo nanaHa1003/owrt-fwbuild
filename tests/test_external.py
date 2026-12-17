@@ -238,7 +238,7 @@ def test_release_evidence(monkeypatch, issue):
     monkeypatch.setattr(
         ex,
         "read",
-        lambda url: json.dumps(release).encode() if "api.github.com" in url else data,
+        lambda url, **kwargs: json.dumps(release).encode() if "api.github.com" in url else data,
     )
     if issue == "ok":
         assert ex.verified_asset(pin) == data
@@ -311,3 +311,29 @@ def test_pin_diff_against_legacy_and_current_baselines(tmp_path):
     assert diff({}) == {"tool": {"before": pins["tool"], "after": None}}
     changed = pins["tool"] | {"sha256": "b" * 64}
     assert diff({"tool": changed}) == {"tool": {"before": pins["tool"], "after": changed}}
+
+
+def test_release_token_is_scoped_to_initial_metadata_request(monkeypatch):
+    from io import BytesIO
+    from urllib.request import HTTPRedirectHandler
+
+    from openwrt_builder import external
+
+    requests = []
+
+    def capture(request, timeout):
+        requests.append(request)
+        return BytesIO(b"fixture")
+
+    monkeypatch.setattr(external, "urlopen", capture)
+    api = "https://api.github.com/repos/upx/upx/releases/tags/v1.2.3"
+    asset = "https://github.com/upx/upx/releases/download/v1.2.3/tool"
+    external.read(api, token="test-only")
+    external.read(api)
+    external.read(asset, token="test-only")
+    external.read("https://api.github.com.example.org/repos/demo", token="test-only")
+    first = requests[0]
+    assert first.get_header("Authorization") == "Bearer test-only"
+    redirect = HTTPRedirectHandler().redirect_request(first, None, 302, "", {}, asset)
+    for request in [*requests[1:], redirect]:
+        assert not request.has_header("Authorization")

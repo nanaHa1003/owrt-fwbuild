@@ -125,4 +125,6 @@ unexpected dependencies.
 After review, repeat the command with `--write` to update the complete pin.
 Review `git diff -- config/external`, rerun configuration validation and tests,
 and inspect hosted candidates. Builds repeat verification and fail on unresolved
-pins. No credentials, floating downloads or first-boot installers are required.
+pins. Local inspection needs no credentials. Hosted jobs use the existing
+read-only workflow token for GitHub release metadata to avoid shared anonymous
+rate limits. Redirects, asset downloads and ImageBuilder receive no token.

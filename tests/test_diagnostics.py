@@ -1,6 +1,7 @@
 """Exercise the actual build error path with small, offline ImageBuilder outputs."""
 
 import json
+import os
 import subprocess
 from pathlib import Path
 from urllib.error import HTTPError
@@ -41,6 +42,7 @@ def test_failure_diagnostics(root, monkeypatch, stage, hook):
     monkeypatch.chdir(root)
     monkeypatch.setattr(build.platform, "system", lambda: "Linux")
     monkeypatch.setattr(build.platform, "machine", lambda: "x86_64")
+    monkeypatch.setenv("RELEASE_METADATA_TOKEN", "test-only")
     monkeypatch.setenv("GITHUB_RUN_ID", "47")
     monkeypatch.setenv("GITHUB_RUN_ATTEMPT", "3")
     profile = "test_gl-mt6000"
@@ -49,13 +51,15 @@ def test_failure_diagnostics(root, monkeypatch, stage, hook):
     monkeypatch.setattr(build, "fetch", lambda *args: (None, metadata))
     monkeypatch.setattr(build, "extract_builder", lambda *args: builder)
     monkeypatch.setattr(build, "apply_abi_fix", lambda *args: None)
-    monkeypatch.setattr(
-        build.subprocess,
-        "check_output",
-        lambda *a, **k: f'{profile}:\nCurrent Revision: "r1-abc"',
-    )
+
+    def info(*args, **kwargs):
+        assert "RELEASE_METADATA_TOKEN" not in os.environ
+        return f'{profile}:\nCurrent Revision: "r1-abc"'
+
+    monkeypatch.setattr(build.subprocess, "check_output", info)
 
     def image(args, **kwargs):
+        assert "RELEASE_METADATA_TOKEN" not in os.environ
         output = Path(args[-1].removeprefix("BIN_DIR="))
         output.mkdir()
         (output / f"{prefix}.manifest").write_text("luci - 1\nhtop - 1\n")
@@ -72,6 +76,8 @@ def test_failure_diagnostics(root, monkeypatch, stage, hook):
         original = HTTPError("https://example.org", 403, "sensitive details", {}, None)
 
     def fail(*args, **kwargs):
+        if stage == "external_inputs":
+            assert kwargs["token"] == "test-only"
         raise original
 
     if hook:
