@@ -27,3 +27,18 @@ def test_dependency_checks():
         check_capabilities({}, ["netbird"])
     with pytest.raises(ValueError, match="stream"):
         check_capabilities({}, ["luci-ssl"])
+
+
+def test_absolute_target_alternative(tmp_path):
+    (tmp_path / "etc/init.d").mkdir(parents=True)
+    (tmp_path / "usr/bin").mkdir(parents=True)
+    (tmp_path / "usr/libexec").mkdir()
+    link = tmp_path / "usr/bin/lsusb"
+    link.symlink_to("/usr/libexec/lsusb-usbutils")
+    target = tmp_path / "usr/libexec/lsusb-usbutils"
+    target.touch()
+    target.chmod(0o755)
+    check_root(tmp_path, ["usbutils"])
+    target.chmod(0o644)
+    with pytest.raises(ValueError, match="lsusb"):
+        check_root(tmp_path, ["usbutils"])

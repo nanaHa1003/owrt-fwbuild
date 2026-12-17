@@ -44,6 +44,17 @@ def check_capabilities(installed: dict[str, str], requests: list[str]) -> None:
         raise ValueError(f"Missing image capabilities: {sorted(missing)}")
 
 
+def executable(root: Path, path: Path) -> bool:
+    if path.is_symlink():
+        link = path.readlink()
+        path = root / link.relative_to("/") if link.is_absolute() else path.parent / link
+    return (
+        path.resolve().is_relative_to(root.resolve())
+        and path.is_file()
+        and bool(path.stat().st_mode & 0o111)
+    )
+
+
 def check_root(root: Path, requests: list[str]) -> dict:
     if not (root / "etc/init.d").is_dir():
         raise ValueError("Missing prepared root filesystem")
@@ -61,7 +72,7 @@ def check_root(root: Path, requests: list[str]) -> dict:
     }
     for package, command in binaries.items():
         if package in requests and not any(
-            (root / d / command).is_file()
+            executable(root, root / d / command)
             for d in ("usr/bin", "usr/libexec", "usr/lib", "usr/sbin", "bin", "sbin")
         ):
             raise ValueError(f"Missing installed command: {command}")
