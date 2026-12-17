@@ -71,7 +71,7 @@ def build(device: str, channel: Channel, baseline: Path) -> None:
         generated = sorted(file.name for file in output.iterdir() if file.is_file())
         print(json.dumps({"generated_files": generated}), flush=True)
         dest.mkdir(parents=True)
-        artifacts = collect(output, dest, inputs, metadata)
+        artifacts, installed = collect(output, dest, inputs, metadata)
         try:
             media = validate_media(inputs["profile"], dest, artifacts)
         except (ValueError, OSError, EOFError, zlib.error) as exc:
@@ -107,7 +107,7 @@ def build(device: str, channel: Channel, baseline: Path) -> None:
         (dest / "build.json").write_text(summary + "\n")
         changes = compare(
             previous,
-            (dest / "manifest.txt").read_text(),
+            installed,
             artifacts,
             builder / "staging_dir/host/bin/apk",
         )

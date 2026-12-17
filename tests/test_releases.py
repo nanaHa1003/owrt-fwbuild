@@ -236,7 +236,7 @@ def test_release_baseline(monkeypatch):
 
 
 def test_package_and_image_changes(monkeypatch):
-    assert compare(None, "", [], Path("apk")) == {"baseline": None}
+    assert compare(None, "example - 1", [], Path("apk")) == {"baseline": None}
     old = {
         "tag": TAG,
         "manifest": "a - 2\nb - 10\nc - 1",

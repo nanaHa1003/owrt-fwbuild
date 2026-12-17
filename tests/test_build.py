@@ -61,7 +61,11 @@ def test_candidate_files(tmp_path):
     with pytest.raises(ValueError, match="empty image"):
         collect(tmp_path, dest, inputs, metadata)
     image.write_bytes(b"fixture")
-    artifacts = collect(tmp_path, dest, inputs, metadata)
+    artifacts, installed = collect(tmp_path, dest, inputs, metadata)
+    assert installed == {"luci": "1.0"}
+    assert (dest / "manifest.txt").read_bytes() == (
+        tmp_path / "openwrt-test.manifest"
+    ).read_bytes()
     assert artifacts[0]["sha256"] == upstream.digest(dest / image.name)
     (tmp_path / "profiles.json").write_text(json.dumps({"target": "other"}))
     with pytest.raises(ValueError, match="metadata mismatch"):
@@ -163,7 +167,7 @@ def test_rockchip_filesystem(tmp_path, filesystem):
     overview = tmp_path / "profiles.json"
     overview.write_text(json.dumps(info))
     (tmp_path / f"{prefix}.manifest").write_text("base-files - 1")
-    result = collect(tmp_path, dest, inputs, metadata)
+    result, _ = collect(tmp_path, dest, inputs, metadata)
     name = f"{prefix}-{filesystem}-sysupgrade.img.gz"
     assert [item["filename"] for item in result] == [name]
     assert list(dest.glob("*.img.gz")) == [dest / name]
@@ -222,3 +226,41 @@ def test_install_media_contracts():
     assert devices["gl-mt6000"]["artifacts"][1]["type"] == "factory"
     assert devices["cudy-tr3000"]["artifacts"][0]["purposes"] == ["upgrade"]
     assert devices["bpi-r4-pro-4e"]["artifacts"][1]["purposes"] == ["install", "recovery"]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "",
+        "\n",
+        "demo\ndemo",
+        " - 1",
+        "demo - ",
+        "demo -  ",
+        "demo - 1 extra",
+        "demo - 1\n\n",
+        "demo - 1\ndemo - 1",
+        "demo - 1\ndemo - 2",
+    ],
+)
+def test_invalid_manifest_on_every_build(tmp_path, text):
+    from openwrt_builder.comparison import compare
+
+    valid = "demo - 1"
+    previous = {"manifest": valid, "artifacts": [], "tag": "old"}
+    with pytest.raises(ValueError, match="manifest"):
+        validate_packages(text, [])
+    for baseline in (None, previous):
+        with pytest.raises(ValueError, match="manifest"):
+            compare(baseline, text, [], tmp_path)
+    with pytest.raises(ValueError, match="manifest"):
+        compare(previous | {"manifest": text}, valid, [], tmp_path)
+
+
+def test_first_manifest_versions(tmp_path):
+    from openwrt_builder.comparison import compare
+
+    manifest = "example - 26.345.78775~a82301f\r\nother - 1:3.5.3+git-r1\n"
+    parsed = validate_packages(manifest, ["example", "-absent"])
+    assert parsed == {"example": "26.345.78775~a82301f", "other": "1:3.5.3+git-r1"}
+    assert compare(None, parsed, [], tmp_path) == {"baseline": None}
