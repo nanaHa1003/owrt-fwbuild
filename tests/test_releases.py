@@ -1,12 +1,14 @@
+import base64
 import hashlib
 import json
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from ruamel.yaml import YAML
 
-from openwrt_builder import publication, releases
+from openwrt_builder import publication, releases, upstream
 from openwrt_builder.comparison import compare
 
 DEVICE = "gl-mt6000"
@@ -29,7 +31,57 @@ def sha(data):
 
 
 @pytest.fixture
-def bundle(tmp_path, monkeypatch):
+def signed_workspace(tmp_path_factory, monkeypatch):
+    key = Ed25519PrivateKey.generate()
+    header = b"Ed12345678"
+    monkeypatch.setattr(upstream, "PUBLIC_KEY", header + key.public_key().public_bytes_raw())
+
+    def prepare(devices, *, named=False, change=None):
+        workspace = tmp_path_factory.mktemp("download")
+        monkeypatch.chdir(workspace)
+        pins = workspace / "work/pins"
+        targets = {device["target"] for device in devices.values()}
+        for target in targets:
+            members = [d for d in devices.values() if d["target"] == target]
+            stable = members[0]["firmware"]["channel"] == "stable"
+            version = "25.12.6" if stable else "SNAPSHOT"
+            suffix = target.replace("/", "-")
+            pin = pins
+            if named or len(targets) > 1:
+                pin /= f"pin-{version.lower()}-{suffix}-1"
+            pin.mkdir(parents=True)
+            index = {
+                "target": target,
+                "version_number": version,
+                "version_code": "r33311-981c978eff",
+                "profiles": {
+                    d["profile"]: {
+                        "image_prefix": d["image_prefix"]
+                        if stable
+                        else d["image_prefix"].replace("25.12.6-", "")
+                    }
+                    for d in members
+                },
+            }
+            if change:
+                index.update(change)
+            data = json.dumps(index).encode()
+            (pin / "profiles.json").write_bytes(data)
+            checksum = ("a" if target == "mediatek/filogic" else "b") * 64
+            prefix = version + "-" if stable else ""
+            archive = f"openwrt-imagebuilder-{prefix}{suffix}.Linux-x86_64.tar.zst"
+            sums = f"{sha(data)} *profiles.json\n{checksum} *{archive}\n".encode()
+            (pin / "sha256sums").write_bytes(sums)
+            (pin / "sha256sums.sig").write_bytes(
+                b"untrusted comment: test\n" + base64.b64encode(header + key.sign(sums))
+            )
+        return workspace
+
+    return prepare
+
+
+@pytest.fixture
+def bundle(tmp_path, monkeypatch, signed_workspace):
     record = {
         "device": DEVICE,
         "schema_version": 2,
@@ -76,32 +128,14 @@ def bundle(tmp_path, monkeypatch):
                 ],
             }
         },
-        upstream=SimpleNamespace(stable=SimpleNamespace(version="25.12.6")),
+        upstream=SimpleNamespace(
+            stable=SimpleNamespace(version="25.12.6", base_url="unused"),
+            snapshot=SimpleNamespace(base_url="unused"),
+        ),
     )
     monkeypatch.setattr(publication, "resolve", lambda _: config)
 
-    def index(pin, upstream, target, *, stable, pinned):
-        assert pinned
-        version = "25.12.6" if stable else "snapshot"
-        assert pin.name == f"pin-{version}-{target.replace('/', '-')}-1"
-        profiles = {
-            d["profile"]: {
-                "image_prefix": d["image_prefix"].replace("25.12.6-", "")
-                if not stable
-                else d["image_prefix"]
-            }
-            for d in config.devices.values()
-            if d["target"] == target
-        }
-        checksum = ("a" if target == "mediatek/filogic" else "b") * 64
-        return (
-            {"version_code": "r33311-981c978eff", "profiles": profiles},
-            "",
-            Path("archive"),
-            f"{checksum} *archive".encode(),
-        )
-
-    monkeypatch.setattr(publication, "target_index", index)
+    signed_workspace(config.devices)
     (tmp_path / IMAGE).write_bytes(b"abc")
     (tmp_path / "build.json").write_text(json.dumps(record))
     (tmp_path / "validation.json").write_text('{"passed":true}')
@@ -394,7 +428,7 @@ def update_record(path, **changes):
 
 
 @pytest.fixture
-def fleet(bundle, tmp_path_factory):
+def fleet(bundle, tmp_path_factory, signed_workspace):
     from shutil import copytree
 
     config = publication.resolve(bundle)
@@ -461,6 +495,7 @@ def fleet(bundle, tmp_path_factory):
             if device == "rock-pi-e"
             else base["imagebuilder_sha256"],
         )
+    signed_workspace(config.devices)
     return paths
 
 
@@ -579,7 +614,7 @@ def test_aggregate_round_trip(fleet, monkeypatch, interrupt, tmp_path_factory):
         candidate = publication.stage(candidates, output, env, apply=False, full_preview=True)
     assert not calls
     assert candidate["tag"] is None
-    assert len(candidate["files"]) == 18
+    assert len(candidate["files"]) == 2 + sum(len(list(p.iterdir())) - 1 for p in fleet)
     assert candidate["files"] == {
         path.name: sha(path.read_bytes()) for path in output.iterdir()
     }
@@ -692,7 +727,7 @@ def test_fixed_gate(count, status, passed):
             ).returncode
 
 
-def test_explicit_snapshot_prerelease(bundle, monkeypatch):
+def test_explicit_snapshot_prerelease(bundle, monkeypatch, signed_workspace):
     config = publication.resolve(bundle)
     config.devices[DEVICE]["firmware"]["channel"] = "snapshot"
     record, _ = publication.validate_bundle(bundle)
@@ -731,7 +766,9 @@ def test_explicit_snapshot_prerelease(bundle, monkeypatch):
 
     monkeypatch.setattr(publication, "gh", client)
     monkeypatch.setattr(publication, "list_pages", lambda _: drafts)
-    result = publication.publish([bundle], env, apply=True)
+    signed_workspace(config.devices)
+    bundles = publication.discover_bundles(bundle, env, full_preview=False)
+    result = publication.publish(bundles, env, apply=True)
     assert result["tag"].startswith(DEVICE + "/snapshot-")
     assert "make_latest=false" in calls[-1]
 
@@ -766,7 +803,11 @@ def test_empty_full_preview(root, monkeypatch):
     monkeypatch.setattr(publication, "list_pages", lambda _: pytest.fail("Unexpected API"))
     output = root / "out"
     output.mkdir()
-    result = publication.stage([], output, preview_inputs([]), apply=False, full_preview=True)
+    empty = root / "downloads"
+    empty.mkdir()
+    env = preview_inputs([])
+    bundles = publication.discover_bundles(empty, env, full_preview=True)
+    result = publication.stage(bundles, output, env, apply=False, full_preview=True)
     assert result == {"skipped": "empty stable set"}
     assert not list(output.iterdir())
 
@@ -782,3 +823,126 @@ def test_preview_workflow():
     assert "GH_TOKEN" not in steps
     for prefix in ("pin", "candidate"):
         assert prefix + "-*-${{ github.run_attempt }}" in steps
+
+
+@pytest.mark.parametrize("preview", [True, False])
+@pytest.mark.parametrize(
+    ("members", "extra_pin"),
+    [
+        ([DEVICE], False),
+        ([DEVICE, "cudy-tr3000"], False),
+        ([DEVICE, "rock-pi-e"], False),
+        ([DEVICE, "cudy-tr3000", "rock-pi-e"], False),
+        ([DEVICE], True),
+        ([DEVICE, "cudy-tr3000"], True),
+    ],
+)
+def test_download_layouts(fleet, signed_workspace, monkeypatch, members, extra_pin, preview):
+    from shutil import copytree
+
+    devices = publication.resolve(Path.cwd()).devices
+    paths = [p for p in fleet if p.name in members]
+    for name, device in devices.items():
+        device["provisional"] = name not in members
+    prepared = devices if extra_pin else {k: devices[k] for k in members}
+    work = signed_workspace(prepared)
+    env = preview_inputs(paths) if preview else ENV
+    root = work / "bundle"
+    prefix = "candidate" if preview else "release"
+    for path in paths:
+        copytree(path, root if len(paths) == 1 else root / f"{prefix}-{path.name}-1")
+    output = work / "out"
+    output.mkdir()
+    writes = []
+    monkeypatch.setattr(publication, "gh", lambda *a: pytest.fail("Unexpected API call"))
+    monkeypatch.setattr(publication, "upload", lambda *a: writes.append(a))
+    if preview:
+        monkeypatch.setattr(publication, "list_pages", lambda _: pytest.fail("Unexpected API"))
+    else:
+        monkeypatch.setattr(publication, "list_pages", lambda _: [])
+    bundles = publication.discover_bundles(root, env, full_preview=preview)
+    result = publication.stage(bundles, output, env, apply=not preview, full_preview=preview)
+    assert set(result["index"]["devices"]) == set(members)
+    assert len(result["files"]) == 2 + sum(4 + len(devices[k]["artifacts"]) for k in members)
+    assert len(writes) == int(not preview)
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        "mixed_bundle",
+        "mixed_pin",
+        "missing_pin",
+        "missing_file",
+        "extra_bundle_file",
+        "extra_pin_file",
+        "bundle_link",
+        "pin_link",
+        "directory_link",
+        "wrong_attempt",
+        "bad_signature",
+        "changed_profiles",
+        "target",
+        "version_number",
+        "version_code",
+        "profiles",
+        "archive",
+        "flat_incomplete",
+        "duplicate",
+    ],
+)
+def test_invalid_downloads_block_writes(fleet, signed_workspace, monkeypatch, failure):
+    from shutil import copytree
+
+    devices = publication.resolve(Path.cwd()).devices
+    for name, device in devices.items():
+        device["provisional"] = name != DEVICE
+    change = {
+        "target": "rockchip/armv8",
+        "version_number": "25.12.5",
+        "version_code": "r111-abcd",
+        "profiles": {},
+    }
+    work = signed_workspace(
+        {DEVICE: devices[DEVICE]},
+        change={failure: change[failure]} if failure in change else None,
+    )
+    root = copytree(fleet[0], work / "bundle")
+    pin = work / "work/pins"
+    if failure in ("mixed_bundle", "mixed_pin"):
+        ((root if failure == "mixed_bundle" else pin) / "subdirectory").mkdir()
+    elif failure == "missing_pin":
+        pin.rename(work / "other")
+        pin.mkdir()
+    elif failure == "missing_file":
+        (root / "manifest.txt").unlink()
+    elif failure in ("extra_bundle_file", "extra_pin_file"):
+        ((root if failure == "extra_bundle_file" else pin) / "extra").touch()
+    elif failure in ("pin_link", "bundle_link"):
+        path = pin / "profiles.json" if failure == "pin_link" else root / "build.json"
+        path.rename(work / "original")
+        path.symlink_to(work / "original")
+    elif failure == "directory_link":
+        root.rename(work / "original")
+        root.symlink_to(work / "original", target_is_directory=True)
+    elif failure == "wrong_attempt":
+        pin.rename(work / "old")
+        pin.mkdir()
+        (work / "old").rename(pin / "pin-25.12.6-mediatek-filogic-2")
+    elif failure == "bad_signature":
+        (pin / "sha256sums").write_bytes(b"unsigned")
+    elif failure == "changed_profiles":
+        (pin / "profiles.json").write_bytes(b"{}")
+    elif failure == "archive":
+        update_record(root, imagebuilder_sha256="f" * 64)
+    elif failure in ("flat_incomplete", "duplicate"):
+        devices["cudy-tr3000"]["provisional"] = False
+        if failure == "duplicate":
+            root.rename(work / "original")
+            copytree(work / "original", root / f"release-{DEVICE}-1")
+            copytree(work / "original", root / "release-cudy-tr3000-1")
+    monkeypatch.setattr(publication, "gh", lambda *a: pytest.fail("Unexpected write"))
+    monkeypatch.setattr(publication, "list_pages", lambda _: pytest.fail("Unexpected API"))
+    with pytest.raises(ValueError):
+        bundles = publication.discover_bundles(root, ENV, full_preview=False)
+        publication.publish(bundles, ENV, apply=True)

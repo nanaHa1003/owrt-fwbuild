@@ -299,6 +299,12 @@ and run `sha256sum -c sha256sums` there. The preview omits duplicate firmware
 uploads. Its build records retain `release_member: false`. Publication always
 requires a fresh full build. Never edit flags or checksums.
 
+Preview and publication inspect the firmware and signed pin downloads
+independently. A single match extracts directly into its download directory.
+Multiple matches retain their artifact directories. Two profiles may share
+one flat pin. Mixed layouts, links and incomplete bundles fail validation.
+Keep each download intact and never combine files from different devices.
+
 Only the serialized publishing job has write access. It rechecks the
 configuration and main HEAD, requires one complete set from this run and
 attempt, reserves a fresh tag and verifies draft asset digests before making
