@@ -79,7 +79,7 @@ def build(device: str, channel: Channel, baseline: Path) -> None:
         artifacts, installed = collect(output, dest, inputs, metadata)
         (root,) = builder.glob("build_dir/target-*/root-" + inputs["target"].split("/")[0])
         check_capabilities(installed, inputs["packages"])
-        check_external(pins, builder, root, installed)
+        check_external(pins, builder, root, installed, inputs["firmware"]["filesystem"])
         inventory = check_root(root, inputs["packages"])
         try:
             media = validate_media(inputs["profile"], dest, artifacts)

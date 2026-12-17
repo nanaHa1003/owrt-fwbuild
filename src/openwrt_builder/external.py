@@ -28,7 +28,7 @@ def read(url: str) -> bytes:
     return data
 
 
-def inspect_theme(data: bytes) -> tuple[str, list[str]]:
+def inspect_theme(data: bytes, files: Path | None = None) -> tuple[str, list[str]]:
     """Read the bounded, deflated APK v3 package info block (apk-tools apk_adb.h)."""
     if data[:4] != b"ADBd":
         raise ValueError("Expected a deflated APK v3")
@@ -63,6 +63,27 @@ def inspect_theme(data: bytes) -> tuple[str, list[str]]:
     deps = sorted(text(fields(ref)[1]) for ref in fields(info[15])[1:])
     if deps != sorted(DEPENDENCIES):
         raise ValueError(f"Review changed Argon dependencies: {deps}")
+    if files is not None:
+        for ref in fields(root[2])[1:]:
+            directory = fields(ref)
+            parent = PurePosixPath(text(directory[1]) if directory[1] else ".")
+            if parent.is_absolute() or ".." in parent.parts:
+                raise ValueError("Unsafe APK directory")
+            if len(directory) < 4:
+                continue
+            for item in fields(directory[3])[1:]:
+                filename = text(fields(item)[1])
+                dest = files / parent / filename
+                if (
+                    not filename
+                    or "/" in filename
+                    or filename in {".", ".."}
+                    or dest.exists()
+                    or any(p.is_file() for p in dest.parents)
+                ):
+                    raise ValueError(
+                        f"Unsafe APK path or overlay collision: {parent / filename}"
+                    )
     return text(info[2]), deps
 
 
@@ -196,6 +217,8 @@ def stage_external(pins: dict, builder: Path, files: Path, architecture: str) ->
             path = files / pin.destination[1:]
         path.parent.mkdir(parents=True, exist_ok=True)
         payload = verified_asset(pin)
+        if isinstance(pin, Theme):
+            inspect_theme(payload, files)
         with path.open("xb") as stream:
             stream.write(payload)
         if isinstance(pin, Tool):
@@ -203,7 +226,9 @@ def stage_external(pins: dict, builder: Path, files: Path, architecture: str) ->
     return packages
 
 
-def check_external(pins: dict, builder: Path, root: Path, installed: dict) -> None:
+def check_external(
+    pins: dict, builder: Path, root: Path, installed: dict, filesystem: str
+) -> None:
     import subprocess
 
     from .upstream import digest
@@ -234,6 +259,16 @@ def check_external(pins: dict, builder: Path, root: Path, installed: dict) -> No
                 raise ValueError("Missing Argon theme files")
         else:
             path = root / pin.destination[1:]
+            images = list((builder / "build_dir").glob("target-*/linux-*/root.squashfs"))
+            if filesystem == "squashfs" and len(images) != 1:
+                raise ValueError("Expected one generated SquashFS for UPX verification")
+            for image in images:
+                payload = subprocess.check_output(
+                    ["unsquashfs", "-cat", image, pin.destination[1:]]
+                )
+                if hashlib.sha256(payload).hexdigest() != pin.executable_sha256:
+                    raise ValueError("UPX checksum mismatch in SquashFS")
+                print(f"Verified UPX in {image.name}: {pin.executable_sha256}")
             if (
                 name in installed
                 or path.is_symlink()

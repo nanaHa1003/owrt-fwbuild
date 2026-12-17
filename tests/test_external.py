@@ -158,7 +158,9 @@ def apk_fixture(name="luci-theme-argon", arch="noarch", deps=None):
 
     requires = obj(*(obj(string(dep)) for dep in sorted(deps or DEPENDENCIES)))
     info = obj(string(name), string("1.2.3-r1"), 0, 0, string(arch), *([0] * 9), requires)
-    struct.pack_into("<I", block, 4, obj(info))
+    entries = obj(obj(string("settings")))
+    paths = obj(obj(string("etc"), 0, entries))
+    struct.pack_into("<I", block, 4, obj(info, paths))
     return b"ADBd" + zlib.compress(
         b"ADB.pckg" + struct.pack("<I", len(block) + 4) + block, wbits=-15
     )
@@ -261,3 +263,34 @@ def test_renovate_matches(name):
     assert pattern.findall(path.read_text()) == [(pin.repository, pin.tag[1:])]
     assert version.fullmatch(pin.tag)
     assert not version.fullmatch(pin.tag + "-rc1")
+
+
+def test_apk_file_collision(tmp_path):
+    from openwrt_builder.external import inspect_theme
+
+    inspect_theme(apk_fixture(), tmp_path)
+    (tmp_path / "etc").mkdir()
+    (tmp_path / "etc/settings").touch()
+    with pytest.raises(ValueError, match="collision"):
+        inspect_theme(apk_fixture(), tmp_path)
+
+
+@pytest.mark.parametrize("upgrade", [False, True])
+def test_argon_default(tmp_path, upgrade):
+    import subprocess
+
+    from openwrt_builder.external import DEFAULT, PRESERVE
+
+    marker = tmp_path / "10_disable_services"
+    if upgrade:
+        marker.touch()
+    scripts = [
+        s.replace("/etc/uci-defaults/10_disable_services", str(marker))
+        for s in (PRESERVE, DEFAULT)
+    ]
+    result = subprocess.check_output(
+        ["sh", "-c", 'uci() { echo "$@"; }\n' + "\n".join(f"( {s}\n)" for s in scripts)],
+        text=True,
+    )
+    assert ("set luci.main.mediaurlbase=/luci-static/argon" in result) == (not upgrade)
+    assert ("set luci.themes.Argon=" in result) == upgrade
