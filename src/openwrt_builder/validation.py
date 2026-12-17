@@ -2,30 +2,33 @@ import json
 import shutil
 from pathlib import Path
 
+from .comparison import packages
 from .upstream import digest
 
 
-def validate_packages(manifest: str, changes: list[str]) -> None:
-    installed = {line.split()[0] for line in manifest.splitlines() if line.strip()}
-    if not installed:
-        raise ValueError("Empty package manifest")
+def validate_packages(manifest: str, changes: list[str]) -> dict[str, str]:
+    installed = packages(manifest)
     for entry in changes:
         if entry.startswith("-"):
             if entry[1:] in installed:
                 raise ValueError(f"Forbidden package present: {entry[1:]}")
         elif entry not in installed:
             raise ValueError(f"Missing required package: {entry}")
+    return installed
 
 
-def collect(output: Path, dest: Path, inputs: dict, metadata: dict) -> list[dict]:
+def collect(
+    output: Path, dest: Path, inputs: dict, metadata: dict
+) -> tuple[list[dict], dict[str, str]]:
     prefix = metadata["image_prefix"]
     if Path(prefix).name != prefix or not prefix.endswith("-" + inputs["profile"]):
         raise ValueError("Invalid image prefix")
     manifests = list(output.glob(f"{prefix}*.manifest"))
     if manifests != [output / f"{prefix}.manifest"] or manifests[0].is_symlink():
         raise ValueError("Expected one package manifest")
-    validate_packages(manifests[0].read_text(), inputs["packages"])
-    shutil.copyfile(manifests[0], dest / "manifest.txt")
+    raw = manifests[0].read_bytes()
+    installed = validate_packages(raw.decode(), inputs["packages"])
+    (dest / "manifest.txt").write_bytes(raw)
     overview = output / "profiles.json"
     if inputs.get("target") == "rockchip/armv8" and not overview.is_file():
         raise ValueError("Missing generated Rockchip profile metadata")
@@ -77,4 +80,4 @@ def collect(output: Path, dest: Path, inputs: dict, metadata: dict) -> list[dict
         )
     if not any(item["type"] == "sysupgrade" for item in artifacts):
         raise ValueError("Missing sysupgrade image")
-    return artifacts
+    return artifacts, installed

@@ -39,7 +39,11 @@ scripts accept `--root` for the current checkout. The planner compares
 resolved inputs including feature references, file hashes and modes.
 ImageBuilder code, configuration resolution and build dependencies affect
 all devices. Validation, uncertain Python changes and build workflow edits
-exercise candidates. Publishing, cleanup and test edits use fixture checks. Documentation alone leaves `matrix.include` empty.
+exercise candidates. The plan's `pyproject` field explains whether parsed
+TOML changes affect runtime dependencies, Python compatibility or build
+requirements. Development extras, Ruff, pytest and descriptive changes alone
+run CI without preparing builders. Unclassified changes trigger validation.
+Publishing, cleanup and test edits use fixture checks. Documentation alone leaves `matrix.include` empty.
 
 Use the JSON `matrix` for GitHub Actions, skipping downstream jobs when
 `include` is empty. Inspect `reasons` and `manual_snapshots` for exclusions.
@@ -94,8 +98,8 @@ unresolved. Check the board label, storage and bootloader history directly.
 | --- | --- |
 | GL-MT6000 | Match the board to `glinet_gl-mt6000` and confirm the installed flash layout. |
 | TR3000 | Verify each unit has 256 MB of flash, the R103 identifier and the stock partition layout. |
-| Rock Pi E | Confirm the board revision, SoC, boot medium and filesystem. RAM size alone cannot identify the board. |
-| R4 Pro 4E | Confirm storage and boot selection. Validate PHY and SFP WAN separately on hardware. |
+| Rock Pi E | The maintainer confirmed v1.2.1. The selected profile remains provisional. |
+| R4 Pro 4E | Use PHY WAN with the shared sysupgrade ITB. |
 
 Compare the exact profile key, `supported_devices` and `images` in the selected
 release's `profiles.json`. For example, the 25.12.6
@@ -150,7 +154,11 @@ as untrusted test output. Static checks cannot verify boot or flash layout.
 ### Retry and recovery
 
 In **Actions → Firmware candidates**, open the failed run and inspect the
-first failing step. Retry transient download failures from a fresh job.
+first failing step. For a transient failure, choose **Re-run all jobs**.
+Each attempt needs its own signed metadata, for example
+`pin-25.12.6-mediatek-filogic-2` for attempt 2. Retrying a candidate alone
+increments the attempt without rerunning preparation, so that pin may be
+missing even with a warm archive cache. Never substitute an earlier pin.
 For a signature, profile, manifest or image mismatch, stop and investigate
 the inputs. Never bypass these checks. If publication failed, rerun the
 whole workflow so the candidate and publisher share the same attempt.
@@ -191,7 +199,7 @@ On a stable version change, PR planning checks the official `stable_version`,
 verifies signed checksums for target metadata and requires an ImageBuilder
 checksum for each target. Each enabled stable job verifies its archive before
 use. Downgrades, unknown stable releases and incomplete uploads fail. For
-incomplete uploads, rerun the failed jobs after the official files appear.
+incomplete uploads, rerun all jobs after the official files appear.
 To reproduce the online metadata check without building firmware, run
 
 ```sh
@@ -241,7 +249,8 @@ Each candidate contains the images listed in `build.json`, the installed
 `manifest.txt`, `validation.json`, `diff.json` and `sha256sums`. Baselines
 use the newest matching bot release including older device-specific stable
 tags. An absent device falls back to older entries. Corrupt metadata fails
-the build. Without a baseline the comparison reports null. Inspect package
+the build. Both manifests require unique `name - version` lines. The first
+build also validates the entire manifest before reporting a null baseline. Inspect package
 changes and image sizes because feeds can change between builds.
 
 ### Publication policy
@@ -261,14 +270,35 @@ are reported separately. Pull requests never publish.
   explicitly choose `publish` for a full release. An empty set writes nothing.
   Alternatively request one configured snapshot explicitly for a prerelease.
   A single stable device or override is always candidate-only.
-- To inspect a full set before upload, run `python scripts/publish.py DIR`
-  in a trusted workflow environment with one extracted bundle per subdirectory
-  and the same event and checks as publication. It defaults to dry run.
+- A first promotion (changing only `provisional` to false) or an artifact
+  rule change selects the affected candidate without triggering publication.
+  For a release after review, explicitly request a new full stable publication.
+
+### Preview the complete stable set
+
+In **Actions → Firmware candidates → Run workflow**, select main, leave
+`device` blank, select `full_stable`, keep `channel` at `configured` and
+leave `publish` unchecked. This works with publication disabled. Inspect
+`release.preview_members` in the plan. A legitimately empty set skips the
+build and preview with a summary. A missing expected member fails the run.
+
+After checks pass, the read-only preview verifies the current attempt's
+candidate bundles and signed pins. Download `stable-preview-<attempt>`
+for `release.json` (null tag), device-prefixed metadata and `sha256sums`.
+To check the complete inventory on Linux, copy only the named images from
+the same attempt's candidate artifacts into the extracted preview directory
+and run `sha256sum -c sha256sums` there. The preview omits duplicate firmware
+uploads. Its build records retain `release_member: false`. Publication always
+requires a fresh full build. Never edit flags or checksums.
 
 Only the serialized publishing job has write access. It rechecks the
 configuration and main HEAD, requires one complete set from this run and
 attempt, reserves a fresh tag and verifies draft asset digests before making
-the release public. A failed upload may leave a tag or draft. Inspect the
+the release public. After asset verification it reads main HEAD and the
+reserved tag again. A failed lookup or changed target leaves the draft
+unpublished. GitHub processes these reads and the final publication request
+separately, so a ref can still move between them.
+A failed upload may leave a tag or draft. Inspect the
 failure and rerun **all jobs** to refresh pins and rebuild every member.
 Earlier candidates and tags are never reused. Review source distribution
 obligations and access to main before promoting a device.
@@ -299,9 +329,9 @@ The factory artifact does not authorize changing boot components.
 
 R4 Pro 4E validation uses `fdtget` from device-tree-compiler to follow the
 base and WAN PHY, WAN SFP, CN13 and CN14 FIT references observed at
-`r39419-5e5b4b3dbe`. It checks the SD GPT signature and gzip stream separately.
+`r39419-5e5b4b3dbe`. It checks the primary SD GPT, production FIT and gzip stream separately.
 Neither check establishes boot selection or hardware compatibility.
 
 See [ImageBuilder downloads](docs/imagebuilder.md) for sharing and measurement.
 
-See [R4 Pro boot media and WAN selection](docs/r4-pro-wan.md) for the open first-boot decision.
+See [R4 Pro boot media and WAN selection](docs/r4-pro-wan.md) for the PHY WAN selection and upstream defaults.

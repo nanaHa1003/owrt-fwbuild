@@ -79,6 +79,29 @@ def bundle(tmp_path, monkeypatch):
         upstream=SimpleNamespace(stable=SimpleNamespace(version="25.12.6")),
     )
     monkeypatch.setattr(publication, "resolve", lambda _: config)
+
+    def index(pin, upstream, target, *, stable, pinned):
+        assert pinned
+        version = "25.12.6" if stable else "snapshot"
+        assert pin.name == f"pin-{version}-{target.replace('/', '-')}-1"
+        profiles = {
+            d["profile"]: {
+                "image_prefix": d["image_prefix"].replace("25.12.6-", "")
+                if not stable
+                else d["image_prefix"]
+            }
+            for d in config.devices.values()
+            if d["target"] == target
+        }
+        checksum = ("a" if target == "mediatek/filogic" else "b") * 64
+        return (
+            {"version_code": "r33311-981c978eff", "profiles": profiles},
+            "",
+            Path("archive"),
+            f"{checksum} *archive".encode(),
+        )
+
+    monkeypatch.setattr(publication, "target_index", index)
     (tmp_path / IMAGE).write_bytes(b"abc")
     (tmp_path / "build.json").write_text(json.dumps(record))
     (tmp_path / "validation.json").write_text('{"passed":true}')
@@ -179,7 +202,7 @@ def test_default_preview_has_no_writes(bundle, monkeypatch):
     assert result["dry_run"] and result["tag"] == TAG
 
 
-@pytest.mark.parametrize("mismatch", [False, True])
+@pytest.mark.parametrize("mismatch", ["", "digest", "heads/main", "tags/" + TAG, "lookup"])
 def test_draft_verified_before_publication(bundle, monkeypatch, mismatch):
     commands = []
     drafts = []
@@ -192,19 +215,28 @@ def test_draft_verified_before_publication(bundle, monkeypatch, mismatch):
                 {"name": p.name, "digest": "sha256:" + sha(p.read_bytes())}
                 for p in map(Path, args[args.index("--notes") + 2 :])
             ]
-            if mismatch:
+            if mismatch == "digest":
                 draft["assets"].pop()
             drafts.append(draft)
+        elif drafts and len(args) == 2:
+            if mismatch == "lookup":
+                raise RuntimeError("Failed lookup")
+            if mismatch and args[1].endswith("/git/ref/" + mismatch):
+                return json.dumps({"object": {"sha": "b" * 40}})
         return json.dumps({"object": {"sha": ENV["GITHUB_SHA"]}})
 
     monkeypatch.setattr(publication, "gh", fake_gh)
     monkeypatch.setattr(publication, "list_pages", lambda resource: drafts)
     if mismatch:
-        with pytest.raises(ValueError, match="digest mismatch"):
+        with pytest.raises(
+            (ValueError, RuntimeError), match="digest mismatch|Changed ref|Failed lookup"
+        ):
             publication.publish([bundle], ENV, apply=True)
         assert all("PATCH" not in args for args in commands)
     else:
         publication.publish([bundle], ENV, apply=True)
+        assert commands[-3][1].endswith("/git/ref/heads/main")
+        assert commands[-2][1].endswith("/git/ref/tags/" + TAG)
         assert "draft=false" in commands[-1]
     assert "POST" in commands[1] and f"ref=refs/tags/{TAG}" in commands[1]
     assert "--draft" in commands[2] and "--verify-tag" in commands[2]
@@ -236,7 +268,7 @@ def test_release_baseline(monkeypatch):
 
 
 def test_package_and_image_changes(monkeypatch):
-    assert compare(None, "", [], Path("apk")) == {"baseline": None}
+    assert compare(None, "example - 1", [], Path("apk")) == {"baseline": None}
     old = {
         "tag": TAG,
         "manifest": "a - 2\nb - 10\nc - 1",
@@ -296,10 +328,11 @@ def test_reject_stale_main(bundle, monkeypatch):
         publication.publish([bundle], ENV, apply=True)
 
 
-def test_current_provisional_devices_cannot_publish(monkeypatch):
+def test_current_provisional_devices_cannot_publish(root, monkeypatch):
     from openwrt_builder.planning import plan
 
-    result = plan(Path.cwd(), event="push")
+    monkeypatch.chdir(root)
+    result = plan(root, event="push", main=True, enabled=True)
     assert result["matrix"]["include"]
     assert all(
         row["provisional"] and not row["release_eligible"]
@@ -365,19 +398,69 @@ def fleet(bundle, tmp_path_factory):
     from shutil import copytree
 
     config = publication.resolve(bundle)
-    paths = [bundle]
-    for key in ["rock-pi-e", "cudy-tr3000"]:
-        path = copytree(bundle, tmp_path_factory.mktemp("other") / key)
-        record = json.loads((path / "build.json").read_bytes())
-        config.devices[key] = {**config.devices[DEVICE], "profile": key}
-        prefix = record["image_prefix"].replace(record["profile"], key)
-        name = IMAGE.replace(record["profile"], key)
-        (path / IMAGE).rename(path / name)
-        record["artifacts"][0]["filename"] = name
-        update_record(
-            path, device=key, profile=key, image_prefix=prefix, artifacts=record["artifacts"]
-        )
+    base = json.loads((bundle / "build.json").read_bytes())
+    paths = []
+    for device, profile, target, rules in [
+        (
+            DEVICE,
+            "glinet_gl-mt6000",
+            "mediatek/filogic",
+            [("sysupgrade", "bin", ["upgrade"]), ("factory", "bin", ["install"])],
+        ),
+        (
+            "rock-pi-e",
+            "radxa_rock-pi-e",
+            "rockchip/armv8",
+            [("sysupgrade", "img.gz", ["upgrade", "install", "recovery"])],
+        ),
+        (
+            "cudy-tr3000",
+            "cudy_tr3000-256mb-v1",
+            "mediatek/filogic",
+            [("sysupgrade", "bin", ["upgrade"])],
+        ),
+    ]:
+        path = copytree(bundle, tmp_path_factory.mktemp("member") / device)
+        (path / IMAGE).unlink()
         paths.append(path)
+        prefix = f"openwrt-25.12.6-{target.replace('/', '-')}-{profile}"
+        trusted = {
+            **config.devices[DEVICE],
+            "target": target,
+            "profile": profile,
+            "image_prefix": prefix,
+            "artifacts": [],
+        }
+        config.devices[device] = trusted
+        images = []
+        for kind, extension, purposes in rules:
+            suffix = f"-squashfs-{kind}.{extension}"
+            name = prefix + suffix
+            data = name.encode()
+            (path / name).write_bytes(data)
+            trusted["artifacts"].append(
+                {"type": kind, "pattern": "*" + suffix, "purposes": purposes, "required": True}
+            )
+            images.append(
+                {
+                    "type": kind,
+                    "purposes": purposes,
+                    "filename": name,
+                    "size": len(data),
+                    "sha256": sha(data),
+                }
+            )
+        update_record(
+            path,
+            device=device,
+            profile=profile,
+            target=target,
+            image_prefix=prefix,
+            artifacts=images,
+            imagebuilder_sha256="b" * 64
+            if device == "rock-pi-e"
+            else base["imagebuilder_sha256"],
+        )
     return paths
 
 
@@ -385,6 +468,11 @@ def fleet(bundle, tmp_path_factory):
     "problem",
     [
         "missing",
+        "extra",
+        "digest",
+        "override",
+        "migration",
+        "release_member",
         "duplicate",
         "unexpected",
         "validation",
@@ -398,15 +486,24 @@ def fleet(bundle, tmp_path_factory):
         "imagebuilder_sha256",
     ],
 )
-def test_invalid_set_never_writes(fleet, problem, monkeypatch):
+@pytest.mark.parametrize("preview", [False, True])
+def test_invalid_set_never_writes(fleet, problem, monkeypatch, preview, tmp_path_factory):
     monkeypatch.setattr(publication, "gh", lambda *args: pytest.fail("Unexpected write"))
     monkeypatch.setattr(
         publication, "list_pages", lambda *args: pytest.fail("Unexpected API call")
     )
     env = ENV.copy()
+    if preview:
+        env = preview_inputs(fleet)
     match = None
     if problem == "missing":
         fleet.pop()
+    elif problem == "extra":
+        fleet.append(fleet[0])
+    elif problem == "digest":
+        (fleet[0] / IMAGE).write_bytes(b"altered")
+    elif problem in ("override", "migration", "release_member"):
+        update_record(fleet[0], **{problem: preview if problem == "release_member" else True})
     elif problem == "duplicate":
         fleet[-1] = fleet[0]
     elif problem == "unexpected":
@@ -426,14 +523,20 @@ def test_invalid_set_never_writes(fleet, problem, monkeypatch):
         fleet[1] = path
         match = "collision"
     else:
-        value = {"revision": "r22-abc", "imagebuilder_sha256": "b" * 64}.get(problem, "other")
+        value = {"revision": "r22-abc", "imagebuilder_sha256": "c" * 64}.get(problem, "other")
         update_record(fleet[1], **{problem: value})
     with pytest.raises(ValueError, match=match):
-        publication.publish(fleet, env, apply=True)
+        publication.stage(
+            fleet,
+            tmp_path_factory.mktemp("stage"),
+            env,
+            apply=not preview,
+            full_preview=preview,
+        )
 
 
 @pytest.mark.parametrize("interrupt", [False, True])
-def test_aggregate_round_trip(fleet, monkeypatch, interrupt):
+def test_aggregate_round_trip(fleet, monkeypatch, interrupt, tmp_path_factory):
     calls = []
     drafts = []
     data = {}
@@ -464,10 +567,37 @@ def test_aggregate_round_trip(fleet, monkeypatch, interrupt):
             publication.publish(fleet, ENV, apply=True)
         assert not any("PATCH" in args for args in calls)
         return
+    from shutil import copytree
+
+    candidates = [
+        copytree(path, tmp_path_factory.mktemp("candidate") / path.name) for path in fleet
+    ]
+    env = preview_inputs(candidates)
+    output = tmp_path_factory.mktemp("preview")
+    with monkeypatch.context() as offline:
+        offline.setattr(publication, "list_pages", lambda _: pytest.fail("Unexpected API"))
+        candidate = publication.stage(candidates, output, env, apply=False, full_preview=True)
+    assert not calls
+    assert candidate["tag"] is None
+    assert len(candidate["files"]) == 18
+    assert candidate["files"] == {
+        path.name: sha(path.read_bytes()) for path in output.iterdir()
+    }
+    for line in (output / "sha256sums").read_text().splitlines():
+        checksum, name = line.split()
+        assert checksum == sha((output / name).read_bytes())
     preview = publication.publish(fleet, ENV)
     assert not calls
     result = publication.publish(list(reversed(fleet)), ENV, apply=True)
     assert result["files"] == preview["files"]
+    assert set(result["files"]) == set(candidate["files"])
+    assert result["files"] == {name: sha(content) for name, content in data.items()}
+    for key, item in result["index"]["devices"].items():
+        trial = candidate["index"]["devices"][key]
+        assert trial["artifacts"] == item["artifacts"]
+        assert trial["metadata"].keys() == item["metadata"].keys()
+        assert not json.loads((output / f"{key}-build.json").read_text())["release_member"]
+        assert json.loads(data[f"{key}-build.json"])["release_member"]
     assert "make_latest=true" in calls[-1]
     assert len(result["index"]["devices"]) == 3
     for line in data["sha256sums"].decode().splitlines():
@@ -483,9 +613,40 @@ def test_aggregate_round_trip(fleet, monkeypatch, interrupt):
         releases.baseline(DEVICE, "stable")
 
 
-def test_empty_release_set(monkeypatch):
+@pytest.mark.parametrize(
+    "members,disabled",
+    [
+        ([], []),
+        ([DEVICE], []),
+        ([DEVICE, "rock-pi-e"], ["cudy-tr3000"]),
+        (["cudy-tr3000", DEVICE, "rock-pi-e"], []),
+    ],
+)
+def test_push_membership(root, monkeypatch, members, disabled):
+    from shutil import copytree
+
+    from openwrt_builder.planning import plan
+
+    monkeypatch.chdir(root)
+    for key in members + disabled:
+        with (root / f"config/devices/{key}.yaml").open("a") as stream:
+            stream.write("provisional: false\n")
+            if key in disabled:
+                stream.write("build_enabled: false\n")
+    base = copytree(root / "config", root / "previous/config").parent
+    (root / "config/common.yaml").write_text("packages: [example]")
+    result = plan(root, base=base, event="push", main=True, enabled=True)
+    assert result["release"]["members"] == members
+    assert result["release"]["eligible_stable"] == members
+    for key in disabled:
+        assert result["release"]["excluded"][key] == "disabled"
     monkeypatch.setattr(publication, "gh", lambda *args: pytest.fail("Unexpected write"))
-    assert publication.publish([], ENV, apply=True) == {"skipped": "empty stable set"}
+    monkeypatch.setattr(publication, "list_pages", lambda *args: pytest.fail("Unexpected API"))
+    if members:
+        with pytest.raises(ValueError, match="Missing"):
+            publication.publish([], ENV, apply=True)
+    else:
+        assert publication.publish([], ENV, apply=True) == {"skipped": "empty stable set"}
 
 
 @pytest.mark.parametrize(
@@ -571,3 +732,51 @@ def test_explicit_snapshot_prerelease(bundle, monkeypatch):
     result = publication.publish([bundle], env, apply=True)
     assert result["tag"].startswith(DEVICE + "/snapshot-")
     assert "make_latest=false" in calls[-1]
+
+
+def preview_inputs(paths):
+    for path in paths:
+        update_record(path, trigger="workflow_dispatch", release_member=False)
+    return ENV | {
+        "FULL_STABLE": "true",
+        "PUBLISH_REQUESTED": "false",
+        "GITHUB_EVENT_NAME": "workflow_dispatch",
+        "RELEASES_ENABLED": "false",
+    }
+
+
+def test_preview_cannot_publish(fleet, monkeypatch, tmp_path_factory):
+    monkeypatch.setattr(publication, "gh", lambda *args: pytest.fail("Unexpected write"))
+    monkeypatch.setattr(publication, "list_pages", lambda _: pytest.fail("Unexpected API"))
+    env = preview_inputs(fleet)
+    output = tmp_path_factory.mktemp("preview")
+    with pytest.raises(ValueError, match="candidate-only"):
+        publication.stage(fleet, output, env, apply=True, full_preview=True)
+    with pytest.raises(ValueError, match="denied"):
+        publication.publish(
+            fleet, env | {"PUBLISH_REQUESTED": "true", "RELEASES_ENABLED": "true"}, apply=True
+        )
+
+
+def test_empty_full_preview(root, monkeypatch):
+    monkeypatch.chdir(root)
+    monkeypatch.setattr(publication, "gh", lambda *args: pytest.fail("Unexpected write"))
+    monkeypatch.setattr(publication, "list_pages", lambda _: pytest.fail("Unexpected API"))
+    output = root / "out"
+    output.mkdir()
+    result = publication.stage([], output, preview_inputs([]), apply=False, full_preview=True)
+    assert result == {"skipped": "empty stable set"}
+    assert not list(output.iterdir())
+
+
+def test_preview_workflow():
+    workflow = YAML(typ="safe", pure=True).load(Path(".github/workflows/build.yml"))
+    job = workflow["jobs"]["preview"]
+    assert job.get("permissions", workflow["permissions"]) == {"contents": "read"}
+    assert "firmware-checks" in job["needs"]
+    assert "!inputs.publish" in job["if"]
+    steps = str(job["steps"])
+    assert "--preview-dir" in steps and "--apply" not in steps
+    assert "GH_TOKEN" not in steps
+    for prefix in ("pin", "candidate"):
+        assert prefix + "-*-${{ github.run_attempt }}" in steps

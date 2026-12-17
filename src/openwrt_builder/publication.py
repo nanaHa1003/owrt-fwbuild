@@ -9,7 +9,7 @@ from tempfile import TemporaryDirectory
 
 from .config import eligible, resolve
 from .releases import gh, list_pages, next_tag
-from .upstream import digest
+from .upstream import digest, signed_digest, target_index
 
 
 def validate_bundle(directory: Path) -> tuple[dict, dict[str, str]]:
@@ -80,7 +80,7 @@ def check_contract(record: dict, trusted: dict) -> None:
             raise ValueError(f"Missing or inconsistent {kind} artifact")
 
 
-def authorize(record: dict, device: str, env: dict) -> None:
+def verify_member(record: dict, device: str, env: dict, *, candidate: bool) -> None:
     event = env.get("GITHUB_EVENT_NAME")
     config = resolve(Path.cwd())
     trusted = config.devices.get(device)
@@ -93,7 +93,7 @@ def authorize(record: dict, device: str, env: dict) -> None:
         or trusted["target"] != record.get("target")
         or record.get("provisional") is not False
         or record.get("build_enabled") is not True
-        or record.get("release_member") is not True
+        or record.get("release_member") is not (not candidate)
         or record.get("migration") is not False
         or record.get("override") is not False
         or (record["channel"] == "snapshot" and record.get("version") != "SNAPSHOT")
@@ -107,12 +107,7 @@ def authorize(record: dict, device: str, env: dict) -> None:
     ):
         raise ValueError("Publication denied by device policy or checks")
     if (
-        env.get("RELEASES_ENABLED") != "true"
-        or env.get("GITHUB_REF") != "refs/heads/main"
-        or event not in {"push", "workflow_dispatch"}
-        or (event == "push" and record["channel"] != "stable")
-        or (event == "workflow_dispatch" and env.get("PUBLISH_REQUESTED") != "true")
-        or env.get("REQUESTED_CHANNEL") != "configured"
+        env.get("REQUESTED_CHANNEL") != "configured"
         or not all(
             env.get(key) for key in ("GITHUB_SHA", "GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT")
         )
@@ -126,12 +121,61 @@ def authorize(record: dict, device: str, env: dict) -> None:
         raise ValueError("Publication denied for this event, channel or build identity")
 
 
+def authorize(record: dict, device: str, env: dict) -> None:
+    verify_member(record, device, env, candidate=False)
+    event = env.get("GITHUB_EVENT_NAME")
+    if (
+        env.get("RELEASES_ENABLED") != "true"
+        or env.get("GITHUB_REF") != "refs/heads/main"
+        or event not in {"push", "workflow_dispatch"}
+        or (event == "push" and record["channel"] != "stable")
+        or (event == "workflow_dispatch" and env.get("PUBLISH_REQUESTED") != "true")
+    ):
+        raise ValueError("Publication denied for this event or channel")
+
+
+def verify_builder(record: dict, config, attempt: str) -> None:
+    stable = record["channel"] == "stable"
+    version = record["version"] if stable else "snapshot"
+    target = record["target"]
+    key = f"{version}-{target.replace('/', '-')}"
+    pin = Path("work/pins") / f"pin-{key}-{attempt}"
+    index, _, archive, sums = target_index(
+        pin, config.upstream, target, stable=stable, pinned=True
+    )
+    if (
+        signed_digest(archive, sums) != record["imagebuilder_sha256"]
+        or index["version_code"] != record["revision"]
+        or index["profiles"].get(record["profile"], {}).get("image_prefix")
+        != record["image_prefix"]
+    ):
+        raise ValueError("Candidate does not match the signed builder pin")
+
+
 def stage(
-    bundles: list[Path], directory: Path, env: dict, *, apply: bool, preview: str | None = None
+    bundles: list[Path],
+    directory: Path,
+    env: dict,
+    *,
+    apply: bool,
+    preview: str | None = None,
+    full_preview: bool = False,
 ) -> dict:
     config = resolve(Path.cwd())
-    if preview:
-        if apply:
+    if full_preview:
+        if (
+            preview is not None
+            or apply
+            or env.get("GITHUB_EVENT_NAME") != "workflow_dispatch"
+            or env.get("FULL_STABLE") != "true"
+            or env.get("PUBLISH_REQUESTED") != "false"
+            or env.get("REQUEST")
+            or env.get("REQUESTED_CHANNEL") != "configured"
+        ):
+            raise ValueError("Full preview requires a candidate-only full stable dispatch")
+        expected = eligible(config, "stable")
+    elif preview is not None:
+        if apply or not preview:
             raise ValueError("A candidate preview cannot publish")
         expected = [preview]
     elif (
@@ -145,6 +189,8 @@ def stage(
         expected = [device]
     else:
         expected = eligible(config, "stable")
+    if any(directory.iterdir()):
+        raise ValueError("Expected empty staging directory")
     if not expected and not bundles:
         return {"skipped": "empty stable set"}
     if len(expected) != len(bundles):
@@ -160,7 +206,11 @@ def stage(
         if device not in expected or device in devices:
             raise ValueError("Duplicate or unexpected release member")
         if not preview:
-            authorize(record, device, env)
+            if full_preview:
+                verify_member(record, device, env, candidate=True)
+            else:
+                authorize(record, device, env)
+            verify_builder(record, config, env["GITHUB_RUN_ATTEMPT"])
             revisions.add(record["revision"])
             checksum = record["imagebuilder_sha256"]
             if (
@@ -188,9 +238,12 @@ def stage(
             for key in ("profile", "revision", "target", "filesystem", "artifacts")
         }
         devices[device]["metadata"] = metadata
-    tags = {t["name"] for t in list_pages("tags")}
-    tags.update(r["tag_name"] for r in list_pages("releases"))
-    tag = next_tag(record, tags)
+    if full_preview:
+        tag = None
+    else:
+        tags = {t["name"] for t in list_pages("tags")}
+        tags.update(r["tag_name"] for r in list_pages("releases"))
+        tag = next_tag(record, tags)
     index = {
         "schema_version": 1,
         "tag": tag,
@@ -254,6 +307,9 @@ def upload(directory: Path, hashes: dict, tag: str, record: dict) -> None:
         name: f"sha256:{value}" for name, value in hashes.items()
     }:
         raise ValueError("Uploaded asset digest mismatch. Release left in draft.")
+    for ref in ("heads/main", f"tags/{tag}"):
+        if json.loads(gh("api", f"{repo}/git/ref/{ref}"))["object"]["sha"] != sha:
+            raise ValueError(f"Changed ref {ref}. Release left in draft.")
     gh(
         "api",
         "-X",
