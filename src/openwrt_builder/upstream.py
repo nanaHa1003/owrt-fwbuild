@@ -119,6 +119,7 @@ def fetch(work: Path, upstream: Upstream, inputs: dict) -> tuple[Path, dict]:
     checksum = ensure_archive(url, archive, sums)
     return archive, {
         "version": index["version_number"],
+        "architecture": index.get("arch_packages", ""),
         "revision": index["version_code"],
         "imagebuilder_sha256": checksum,
         "image_prefix": index["profiles"][profile]["image_prefix"],

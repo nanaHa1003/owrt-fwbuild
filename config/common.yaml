@@ -17,3 +17,4 @@ packages:
   - bind-dig
   - lldpd
   - luci-app-lldpd
+external_packages: [luci-theme-argon, upx]

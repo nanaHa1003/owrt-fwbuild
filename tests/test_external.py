@@ -84,3 +84,95 @@ def test_tag_only_update(root, catalog, name):
     file.write_text(re.sub("tag: .*", "tag: v9.9.9", file.read_text()))
     with pytest.raises(ValueError, match="Refresh"):
         resolve(root)
+
+
+def test_wrong_target(root, catalog):
+    from openwrt_builder.external import stage_external
+
+    (root / "config/common.yaml").write_text("external_packages: [upx]")
+    pins = resolve(root).devices["gl-mt6000"]["external_packages"]
+    (root / ".config").write_text('CONFIG_TARGET_ARCH_PACKAGES="x86_64"')
+    with pytest.raises(ValueError, match="target"):
+        stage_external(pins, root, root / "files", "x86_64")
+
+
+def archive_fixture(data, kind):
+    import io
+    import tarfile
+
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:xz") as archive:
+        member = tarfile.TarInfo("../upx" if kind == "escape" else "bin/upx")
+        member.mode = 0o644 if kind == "mode" else 0o755
+        member.size = len(data)
+        if kind == "link":
+            member.type = tarfile.SYMTYPE
+        archive.addfile(member, io.BytesIO(data))
+        if kind == "duplicate":
+            archive.addfile(member, io.BytesIO(data))
+    return buf.getvalue()
+
+
+@pytest.mark.parametrize(
+    "kind",
+    ["valid", "escape", "link", "duplicate", "mode", "cpu", "dynamic", "large", "interpreter"],
+)
+def test_tool_archive(kind):
+    import struct
+
+    from openwrt_builder.external import extract_tool
+
+    data = bytearray(120)
+    data[:7] = b"\x7fELF\x02\x01\x01"
+    struct.pack_into("<HH", data, 16, 2, 62 if kind == "cpu" else 183)
+    struct.pack_into("<Q", data, 32, 64)
+    struct.pack_into("<HH", data, 54, 56, 1)
+    struct.pack_into("<I", data, 64, {"dynamic": 2, "interpreter": 3}.get(kind, 1))
+    if kind == "large":
+        data.extend(bytes(4 * 1024 * 1024))
+    payload = archive_fixture(data, kind)
+    if kind == "valid":
+        assert extract_tool(payload, "bin/upx") == data
+    else:
+        with pytest.raises(ValueError):
+            extract_tool(payload, "bin/upx")
+
+
+def apk_fixture(name="luci-theme-argon", arch="noarch", deps=None):
+    import struct
+    import zlib
+
+    from openwrt_builder.external import DEPENDENCIES
+
+    block = bytearray(8)
+
+    def string(value):
+        offset = len(block)
+        block.extend(bytes([len(value)]) + value.encode())
+        return offset | 0x80000000
+
+    def obj(*fields):
+        offset = len(block)
+        block.extend(struct.pack(f"<{len(fields) + 1}I", len(fields) + 1, *fields))
+        return offset | 0xE0000000
+
+    requires = obj(*(obj(string(dep)) for dep in sorted(deps or DEPENDENCIES)))
+    info = obj(string(name), string("1.2.3-r1"), 0, 0, string(arch), *([0] * 9), requires)
+    struct.pack_into("<I", block, 4, obj(info))
+    return b"ADBd" + zlib.compress(
+        b"ADB.pckg" + struct.pack("<I", len(block) + 4) + block, wbits=-15
+    )
+
+
+def test_apk_metadata():
+    from openwrt_builder.external import inspect_theme
+
+    assert inspect_theme(apk_fixture())[0] == "1.2.3-r1"
+    for data in (
+        b"bad",
+        apk_fixture("other"),
+        apk_fixture(arch="x86_64"),
+        apk_fixture(deps={"other"}),
+    ):
+        with pytest.raises(ValueError):
+            inspect_theme(data)

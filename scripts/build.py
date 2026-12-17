@@ -11,6 +11,7 @@ from pathlib import Path
 
 from openwrt_builder.comparison import compare
 from openwrt_builder.config import resolve
+from openwrt_builder.external import check_external, stage_external
 from openwrt_builder.fit import validate_media
 from openwrt_builder.inventory import check_capabilities, check_root, disabled_services
 from openwrt_builder.models import Channel
@@ -56,13 +57,15 @@ def build(device: str, channel: Channel, baseline: Path) -> None:
             raise ValueError("ImageBuilder revision mismatch")
         files = work / "files"
         stage_files(Path("overlays"), files, device, inputs)
+        pins = inputs["external_packages"]
+        extra = stage_external(pins, builder, files, metadata["architecture"])
         output = work / "output"
         subprocess.run(
             [
                 "make",
                 "image",
                 f"PROFILE={inputs['profile']}",
-                f"PACKAGES={' '.join(inputs['packages'])}",
+                f"PACKAGES={' '.join(inputs['packages'] + extra)}",
                 f"FILES={files}",
                 "DISABLED_SERVICES=" + " ".join(disabled_services(inputs["packages"])),
                 f"BIN_DIR={output}",
@@ -76,6 +79,7 @@ def build(device: str, channel: Channel, baseline: Path) -> None:
         artifacts, installed = collect(output, dest, inputs, metadata)
         (root,) = builder.glob("build_dir/target-*/root-" + inputs["target"].split("/")[0])
         check_capabilities(installed, inputs["packages"])
+        check_external(pins, builder, root, installed)
         inventory = check_root(root, inputs["packages"])
         try:
             media = validate_media(inputs["profile"], dest, artifacts)
@@ -92,6 +96,7 @@ def build(device: str, channel: Channel, baseline: Path) -> None:
             "filesystem": inputs["firmware"]["filesystem"],
             "generated_files": generated,
             "inventory": inventory,
+            "external_packages": pins,
             "provisional": inputs["provisional"],
             "build_enabled": inputs["build_enabled"],
             "release_member": os.environ["RELEASE_MEMBER"] == "true",
