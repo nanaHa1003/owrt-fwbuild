@@ -192,7 +192,15 @@ def plan(
     if previous:
         for key in sorted(previous.devices.keys() - current.devices.keys()):
             reasons[key] = "removed"
+    builders = {}
+    for row in include:
+        target = current.devices[row["device"]]["target"]
+        key = f"{row['version'] or 'snapshot'}-{target.replace('/', '-')}"
+        row["builder"] = key
+        row["target"] = target
+        builders[key] = {"builder": key, "channel": row["channel"], "target": target}
     return {
+        "builders": {"include": list(builders.values())},
         "matrix": {"include": include},
         "reasons": reasons,
         "manual_snapshots": reminders,

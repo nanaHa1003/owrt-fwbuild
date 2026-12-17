@@ -45,7 +45,7 @@ def build(device: str, channel: Channel, baseline: Path) -> None:
     dest = Path("dist") / device / build_id
     with tempfile.TemporaryDirectory() as folder:
         work = Path(folder).resolve()
-        archive, metadata = fetch(work, config.upstream, inputs)
+        archive, metadata = fetch(Path("work").resolve(), config.upstream, inputs)
         builder = extract_builder(archive, work / "builder")
         apply_abi_fix(builder, metadata)
         info = subprocess.check_output(["make", "info"], cwd=builder, text=True)

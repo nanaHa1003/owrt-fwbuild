@@ -36,6 +36,7 @@ jobs:
     timeout-minutes: 10
     outputs:
       matrix: ${{ steps.plan.outputs.matrix }}
+      builders: ${{ steps.plan.outputs.builders }}
       count: ${{ steps.plan.outputs.count }}
       releases: ${{ steps.plan.outputs.releases }}
     steps:
@@ -75,7 +76,8 @@ jobs:
           fi
           cat plan.json
           echo "releases=$(jq -c '[.matrix.include[] | select(.release_eligible == true) | .device]' plan.json)" >> "$GITHUB_OUTPUT"
-          echo "matrix=$(jq -c '.matrix | .include |= map({device,channel,migration,provisional})' plan.json)" >> "$GITHUB_OUTPUT"
+          echo "builders=$(jq -c '.builders' plan.json)" >> "$GITHUB_OUTPUT"
+          echo "matrix=$(jq -c '.matrix | .include |= map({device,channel,migration,provisional,builder,target})' plan.json)" >> "$GITHUB_OUTPUT"
           echo "count=$(jq '.matrix.include | length' plan.json)" >> "$GITHUB_OUTPUT"
           {
             echo '### Firmware plan'
@@ -91,9 +93,50 @@ jobs:
           path: plan.json
           retention-days: 3
 
-  candidate:
+  prepare:
     needs: plan
     if: needs.plan.outputs.count != '0'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.builders) }}
+    env:
+      TARGET: ${{ matrix.target }}
+      CHANNEL: ${{ matrix.channel }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.15"
+      - run: python -m pip install -e .
+      - id: pin
+        run: python scripts/prepare.py --target "$TARGET" --channel "$CHANNEL" --mode pin >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: cache
+        continue-on-error: true
+        with:
+          key: ib-linux-x64-v1-${{ github.ref == 'refs/heads/main' && 'main' || github.ref }}-${{ matrix.builder }}-${{ steps.pin.outputs.digest }}
+          path: work/archive
+      - run: python scripts/prepare.py --target "$TARGET" --channel "$CHANNEL" --mode download
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: steps.cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        with:
+          key: ${{ steps.cache.outputs.cache-primary-key }}
+          path: work/archive
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pin-${{ matrix.builder }}-${{ github.run_attempt }}
+          path: work/pin/
+          if-no-files-found: error
+          retention-days: 3
+
+  candidate:
+    needs: [plan, prepare]
+    if: "!cancelled() && needs.plan.result == 'success' && needs.plan.outputs.count != '0'"
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     strategy:
@@ -113,6 +156,20 @@ jobs:
         with:
           python-version: "3.15"
       - run: python -m pip install -e .
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: pin-${{ matrix.builder }}-${{ github.run_attempt }}
+          path: work/pin
+      - id: pin
+        env:
+          TARGET: ${{ matrix.target }}
+        run: python scripts/prepare.py --target "$TARGET" --channel "$CHANNEL" --mode read >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: cache
+        continue-on-error: true
+        with:
+          key: ib-linux-x64-v1-${{ github.ref == 'refs/heads/main' && 'main' || github.ref }}-${{ matrix.builder }}-${{ steps.pin.outputs.digest }}
+          path: work/archive
       - name: Install ImageBuilder prerequisites
         run: |
           sudo apt-get update

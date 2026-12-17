@@ -60,17 +60,21 @@ def verified_download(url: str, path: Path, sums: bytes) -> str:
 
 
 def target_index(
-    work: Path, upstream: Upstream, target: str, *, stable: bool
+    work: Path, upstream: Upstream, target: str, *, stable: bool, pinned: bool = False
 ) -> tuple[dict, str, Path, bytes]:
     version = upstream.stable.version if stable else "SNAPSHOT"
     base = f"{upstream.stable.base_url}/{version}" if stable else upstream.snapshot.base_url
     url = f"{base}/targets/{target}"
     for name in ("sha256sums", "sha256sums.sig"):
-        download(f"{url}/{name}", work / name)
+        if not pinned:
+            download(f"{url}/{name}", work / name)
     sums = (work / "sha256sums").read_bytes()
     verify_signature(sums, (work / "sha256sums.sig").read_bytes())
     profiles = work / "profiles.json"
-    verified_download(url, profiles, sums)
+    if not pinned:
+        verified_download(url, profiles, sums)
+    elif digest(profiles) != signed_digest(profiles, sums):
+        raise ValueError("Pinned profile checksum mismatch")
     index = json.loads(profiles.read_bytes())
     if (
         not isinstance(index, dict)
@@ -86,14 +90,33 @@ def target_index(
     return index, url, archive, sums
 
 
+def ensure_archive(url: str, archive: Path, sums: bytes) -> str:
+    expected = signed_digest(archive, sums)
+    if archive.is_file() and not archive.is_symlink() and digest(archive) == expected:
+        print("Verified cache hit, upstream archive bytes=0", file=sys.stderr)
+        return expected
+    archive.parent.mkdir(parents=True, exist_ok=True)
+    archive.unlink(missing_ok=True)
+    checksum = verified_download(url, archive, sums)
+    print(
+        f"Verified download, upstream archive bytes={archive.stat().st_size}", file=sys.stderr
+    )
+    return checksum
+
+
 def fetch(work: Path, upstream: Upstream, inputs: dict) -> tuple[Path, dict]:
     index, url, archive, sums = target_index(
-        work, upstream, inputs["target"], stable=inputs["firmware"]["channel"] == "stable"
+        work / "pin",
+        upstream,
+        inputs["target"],
+        stable=inputs["firmware"]["channel"] == "stable",
+        pinned=True,
     )
     profile = inputs["profile"]
     if profile not in index["profiles"]:
         raise ValueError(f"Unsupported profile: {profile}")
-    checksum = verified_download(url, archive, sums)
+    archive = work / "archive" / archive.name
+    checksum = ensure_archive(url, archive, sums)
     return archive, {
         "version": index["version_number"],
         "revision": index["version_code"],
