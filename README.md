@@ -4,6 +4,11 @@ Validate public ImageBuilder inputs and plan builds offline. GitHub Actions
 builds test candidates. Release publishing is disabled by default.
 Deployment stays outside this repository.
 
+See the [package inventory](docs/packages.md) for profile deltas, startup
+behavior and external update instructions. Clean installs use Argon by default
+with Bootstrap available as a fallback. Settings-preserving upgrades retain
+the administrator's theme.
+
 ## Setup and checks
 
 From the repository root on Linux or macOS with Python 3.15 or later, run
@@ -71,7 +76,10 @@ hyphens, starting with a letter or digit. Set the stable version once in
   `packages: [luci]`, feature `packages: [htop]` and device
   `packages: [htop, -ppp]` resolve to `[-ppp, htop, luci]`. Both the feature
   and the device requested htop, so dropping just one request retains it.
-  These examples are not a production inventory.
+- Use `external_packages` for separately verified inputs. See
+  [the catalog](config/external) and `schemas/external.schema.json`. Review a
+  proposed update with `python scripts/refresh_external.py upx v5.3.1` before
+  using `--write`.
 - Put optional public files under `overlays/common/`, `overlays/features/<name>/`
   or `overlays/devices/<id>/` relative to the firmware root. For example,
   `overlays/common/etc/example` maps to `/etc/example`. Only regular files
