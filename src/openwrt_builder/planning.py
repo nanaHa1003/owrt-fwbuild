@@ -77,6 +77,7 @@ def change_scope(root: Path, base: Path, project: str) -> str:
         if str(path) in {
             "scripts/publish.py",
             "scripts/cleanup.py",
+            "scripts/refresh_external.py",
             "src/openwrt_builder/publication.py",
             "src/openwrt_builder/releases.py",
         }:
@@ -84,6 +85,8 @@ def change_scope(root: Path, base: Path, project: str) -> str:
         if str(path) in {
             "scripts/build.py",
             "src/openwrt_builder/upstream.py",
+            "src/openwrt_builder/external.py",
+            "src/openwrt_builder/inventory.py",
             "src/openwrt_builder/config.py",
         }:
             return "image"
@@ -274,7 +277,14 @@ def plan(
             or updated
             or any(
                 current.devices[key][field] != previous.devices.get(key, {}).get(field)
-                for field in ("target", "profile", "firmware", "packages", "overlays")
+                for field in (
+                    "target",
+                    "profile",
+                    "firmware",
+                    "packages",
+                    "external_packages",
+                    "overlays",
+                )
             )
         )
         for key in stable

@@ -6,10 +6,10 @@ from pathlib import Path
 
 from ruamel.yaml import YAML, YAMLError
 
-from .models import ID_PATTERN, Channel, Device, Layer, Model, Upstream
+from .models import ID_PATTERN, Channel, Device, External, Layer, Model, Upstream
 
 
-def load[T: Model](path: Path, model: type[T], *, legacy: bool = False) -> T:
+def load[T: Model | External](path: Path, model: type[T], *, legacy: bool = False) -> T:
     yaml = YAML(typ="safe", pure=True)
     yaml.allow_duplicate_keys = False
     try:
@@ -27,13 +27,15 @@ def load[T: Model](path: Path, model: type[T], *, legacy: bool = False) -> T:
         raise ValueError(f"{path}: {exc}") from exc
 
 
-def definitions[T: Layer](
+def definitions[T: Layer | External](
     directory: Path, model: type[T], *, legacy: bool = False
 ) -> dict[str, T]:
     result = {}
     for path in sorted(directory.glob("*.yaml")):
         if not re.fullmatch(ID_PATTERN, path.stem):
             raise ValueError(f"Invalid identifier: {path.name}")
+        if path.stem in result:
+            raise ValueError(f"Duplicate definition: {path.stem}")
         result[path.stem] = load(path, model, legacy=legacy)
     return result
 
@@ -111,10 +113,18 @@ def resolve(root: Path, *, legacy: bool = False) -> Configuration:
     config = root / "config"
     upstream = load(config / "upstream.yaml", Upstream)
     common = load(config / "common.yaml", Layer)
+    providers = definitions(config / "external", External)
+    for key, pin in providers.items():
+        if key != pin.root.repository.split("/")[1]:
+            raise ValueError(f"External provider ID mismatch: {key}")
     features = definitions(config / "features", Layer)
     devices = definitions(config / "devices", Device, legacy=legacy)
     if not devices:
         raise ValueError("Expected at least one device")
+    for layer in [common, *features.values(), *devices.values()]:
+        missing = set(layer.external_packages) - providers.keys()
+        if missing:
+            raise ValueError(f"Unknown external providers: {sorted(missing)}")
     merge_packages(common)
     for feature in features.values():
         merge_packages(feature)
@@ -128,11 +138,39 @@ def resolve(root: Path, *, legacy: bool = False) -> Configuration:
             raise ValueError(f"{key}: Undefined features: {sorted(unknown)}")
         paths = ["common", *(f"features/{name}" for name in names), f"devices/{key}"]
         try:
+            active = [common, *(features[n] for n in names), device]
+            selected = sorted({name for layer in active for name in layer.external_packages})
+            official = merge_packages(*active)
+            conflicts = {pkg.lstrip("-") for pkg in official}.intersection(selected)
+            if conflicts:
+                raise ValueError(f"Conflicting package origins: {sorted(conflicts)}")
+            files = merge_overlays(*(overlays[path] for path in paths))
+            for name in selected:
+                pin = providers[name].root
+                reserved = (
+                    ["usr/bin/upx"]
+                    if pin.kind == "executable"
+                    else [
+                        "etc/uci-defaults/30_luci-theme-argon",
+                        "etc/uci-defaults/09-argon-preserve",
+                        "etc/uci-defaults/99-argon-default",
+                        "www/luci-static/argon",
+                    ]
+                )
+                for dest in reserved:
+                    if any(
+                        path == dest
+                        or path.startswith(dest + "/")
+                        or dest.startswith(path + "/")
+                        for path in files
+                    ):
+                        raise ValueError(f"External overlay collision: {dest}")
             resolved[key] = {
                 **device.model_dump(),
                 "features": names,
-                "packages": merge_packages(common, *(features[n] for n in names), device),
-                "overlays": merge_overlays(*(overlays[path] for path in paths)),
+                "packages": official,
+                "external_packages": {name: providers[name].model_dump() for name in selected},
+                "overlays": files,
             }
         except ValueError as exc:
             raise ValueError(f"{key}: {exc}") from exc

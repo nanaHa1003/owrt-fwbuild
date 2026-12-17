@@ -87,6 +87,14 @@
       "title": "Build Enabled",
       "type": "boolean"
     },
+    "external_packages": {
+      "items": {
+        "pattern": "^[a-z0-9][a-z0-9_-]*$",
+        "type": "string"
+      },
+      "title": "External Packages",
+      "type": "array"
+    },
     "features": {
       "items": {
         "pattern": "^[a-z0-9][a-z0-9_-]*$",

@@ -133,5 +133,6 @@ def baseline(device: str, channel: str) -> dict | None:
             "tag": item["tag"],
             "manifest": files[1].decode(),
             "artifacts": record["artifacts"],
+            "external_packages": record.get("external_packages", {}),
         }
     return None

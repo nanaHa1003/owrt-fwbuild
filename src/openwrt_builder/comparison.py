@@ -19,7 +19,11 @@ def packages(manifest: str) -> dict[str, str]:
 
 
 def compare(
-    previous: dict | None, manifest: str | dict[str, str], artifacts: list[dict], apk: Path
+    previous: dict | None,
+    manifest: str | dict[str, str],
+    artifacts: list[dict],
+    apk: Path,
+    external_packages: dict | None = None,
 ) -> dict:
     new = packages(manifest) if isinstance(manifest, str) else manifest
     if not new:
@@ -49,7 +53,14 @@ def compare(
         kind: {"before": before.get(kind), "after": after.get(kind)}
         for kind in sorted(before.keys() | after.keys())
     }
+    old_pins = previous.get("external_packages", {})
+    new_pins = external_packages or {}
     return {
+        "external_packages": {
+            name: {"before": old_pins.get(name), "after": new_pins.get(name)}
+            for name in sorted(old_pins.keys() | new_pins.keys())
+            if old_pins.get(name) != new_pins.get(name)
+        },
         "purposes": uses,
         "baseline": previous["tag"],
         "packages": changes,

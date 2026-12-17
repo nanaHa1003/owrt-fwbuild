@@ -1,6 +1,6 @@
 from typing import Annotated, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, RootModel, model_validator
 
 ID_PATTERN = r"^[a-z0-9][a-z0-9_-]*$"
 Identifier = Annotated[str, Field(pattern=ID_PATTERN)]
@@ -26,7 +26,57 @@ class Upstream(Model):
     snapshot: Snapshot
 
 
+Checksum = Annotated[str, Field(pattern="^[0-9a-f]{64}$")]
+
+
+class Pin(Model):
+    tag: str = Field(pattern=r"^v[0-9]+\.[0-9]+\.[0-9]+$")
+    asset: str
+    sha256: Checksum
+
+
+class Theme(Pin):
+    kind: Literal["apk"]
+    repository: Literal["jerrykuku/luci-theme-argon"]
+    architecture: Literal["noarch"]
+    version: str
+    destination: Literal["packages"]
+
+    @model_validator(mode="after")
+    def check_asset(self) -> Self:
+        import re
+
+        if (
+            not re.fullmatch(re.escape(self.tag[1:]) + r"-r[0-9]+", self.version)
+            or self.asset != f"luci-theme-argon-{self.version}.apk"
+        ):
+            raise ValueError("Argon tag and APK disagree. Refresh the external pin.")
+        return self
+
+
+class Tool(Pin):
+    kind: Literal["executable"]
+    repository: Literal["upx/upx"]
+    architecture: Literal["aarch64"]
+    member: str
+    destination: Literal["/usr/bin/upx"]
+    mode: Literal["0755"]
+    executable_sha256: Checksum
+
+    @model_validator(mode="after")
+    def check_asset(self) -> Self:
+        base = f"upx-{self.tag[1:]}-arm64_linux"
+        if self.asset != base + ".tar.xz" or self.member != base + "/upx":
+            raise ValueError("UPX tag and archive disagree. Refresh the external pin.")
+        return self
+
+
+class External(RootModel[Annotated[Theme | Tool, Field(discriminator="kind")]]):
+    pass
+
+
 class Layer(Model):
+    external_packages: list[Identifier] = Field(default_factory=list)
     packages: list[Package] = Field(default_factory=list)
 
 

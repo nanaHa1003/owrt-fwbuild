@@ -58,6 +58,8 @@ def validate_bundle(directory: Path) -> tuple[dict, dict[str, str]]:
 
 
 def check_contract(record: dict, trusted: dict) -> None:
+    if record.get("external_packages", {}) != trusted.get("external_packages", {}):
+        raise ValueError("External package provenance mismatch")
     if record["filesystem"] != trusted["firmware"]["filesystem"]:
         raise ValueError("Wrong filesystem")
     version = record["version"] + "-" if record["channel"] == "stable" else ""

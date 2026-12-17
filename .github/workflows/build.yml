@@ -41,6 +41,7 @@ jobs:
     outputs:
       matrix: ${{ steps.plan.outputs.matrix }}
       builders: ${{ steps.plan.outputs.builders }}
+      check_upx: ${{ steps.plan.outputs.check_upx }}
       count: ${{ steps.plan.outputs.count }}
       releases: ${{ steps.plan.outputs.releases }}
     steps:
@@ -79,6 +80,11 @@ jobs:
             python scripts/plan.py --base work/base --verify-update > plan.json
           fi
           cat plan.json
+          if [[ "$GITHUB_EVENT_NAME" == pull_request && -f config/external/upx.yaml ]] &&
+             ! cmp -s config/external/upx.yaml work/base/config/external/upx.yaml &&
+             python scripts/validate_config.py | jq -e 'any(.devices[]; .external_packages.upx)' >/dev/null; then
+            echo "check_upx=true" >> "$GITHUB_OUTPUT"
+          fi
           echo "releases=$(jq -c '.release.members' plan.json)" >> "$GITHUB_OUTPUT"
           echo "builders=$(jq -c '.builders' plan.json)" >> "$GITHUB_OUTPUT"
           echo "matrix=$(jq -c '.matrix | .include |= map({device,channel,migration,provisional,builder,target,publish})' plan.json)" >> "$GITHUB_OUTPUT"
@@ -141,6 +147,40 @@ jobs:
           if-no-files-found: error
           retention-days: 3
 
+  upx-version:
+    needs: plan
+    if: needs.plan.outputs.check_upx == 'true'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.15"
+      - run: python -m pip install -e .
+      - name: Check the pinned command in an isolated ARM64 container
+        run: |
+          python - <<'PYTHON'
+          from pathlib import Path
+          from openwrt_builder.config import load
+          from openwrt_builder.external import verified_asset
+          from openwrt_builder.models import External
+
+          pin = load(Path("config/external/upx.yaml"), External).root
+          path = Path("work/upx")
+          path.parent.mkdir(exist_ok=True)
+          path.write_bytes(verified_asset(pin))
+          path.chmod(0o755)
+          PYTHON
+          image=$(tar -C work -cf - upx | docker import -)
+          version=$(docker run --rm --read-only --user 65534 --cap-drop ALL --network none \
+            --security-opt no-new-privileges "$image" /upx --version)
+          echo "$version"
+          expected=$(sed -n 's/^tag: v//p' config/external/upx.yaml)
+          [[ "$(head -1 <<< "$version")" == "upx $expected" ]]
+
   candidate:
     needs: [plan, prepare]
     if: "!cancelled() && needs.plan.result == 'success' && needs.plan.outputs.count != '0'"
@@ -180,7 +220,7 @@ jobs:
       - name: Install ImageBuilder prerequisites
         run: |
           sudo apt-get update
-          sudo apt-get install -y device-tree-compiler build-essential file gawk gettext libncurses-dev libssl-dev rsync unzip wget xxd xsltproc zlib1g-dev zstd
+          sudo apt-get install -y squashfs-tools device-tree-compiler build-essential file gawk gettext libncurses-dev libssl-dev rsync unzip wget xxd xsltproc zlib1g-dev zstd
       - name: Resolve release baseline
         env:
           GH_TOKEN: ${{ github.token }}
@@ -214,7 +254,7 @@ jobs:
 
   firmware-checks:
     if: always()
-    needs: [checks, plan, candidate]
+    needs: [checks, plan, candidate, upx-version]
     runs-on: ubuntu-24.04
     steps:
       - name: Reject cancelled workflows
@@ -222,6 +262,8 @@ jobs:
         run: exit 1
       - name: Require completed checks and candidate results
         env:
+          CHECK_UPX: ${{ needs.plan.outputs.check_upx }}
+          UPX_RESULT: ${{ needs.upx-version.result }}
           CHECKS: ${{ needs.checks.result }}
           PLAN: ${{ needs.plan.result }}
           COUNT: ${{ needs.plan.outputs.count }}
@@ -232,6 +274,9 @@ jobs:
         run: |
           set -eu
           [[ "$CHECKS" == success && "$PLAN" == success ]] || exit 1
+          if [[ "$CHECK_UPX" == true ]]; then
+            [[ "$UPX_RESULT" == success ]] || exit 1
+          fi
           [[ "$COUNT" =~ ^[0-9]+$ ]] || exit 1
           jq -en --argjson count "$COUNT" --argjson matrix "$MATRIX" --argjson members "$MEMBERS" --argjson builders "$BUILDERS" '
             ($matrix.include | type == "array" and length == $count) and

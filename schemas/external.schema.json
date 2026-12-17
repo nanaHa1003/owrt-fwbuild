@@ -1,0 +1,142 @@
+{
+  "$defs": {
+    "Theme": {
+      "additionalProperties": false,
+      "properties": {
+        "architecture": {
+          "const": "noarch",
+          "title": "Architecture",
+          "type": "string"
+        },
+        "asset": {
+          "title": "Asset",
+          "type": "string"
+        },
+        "destination": {
+          "const": "packages",
+          "title": "Destination",
+          "type": "string"
+        },
+        "kind": {
+          "const": "apk",
+          "title": "Kind",
+          "type": "string"
+        },
+        "repository": {
+          "const": "jerrykuku/luci-theme-argon",
+          "title": "Repository",
+          "type": "string"
+        },
+        "sha256": {
+          "pattern": "^[0-9a-f]{64}$",
+          "title": "Sha256",
+          "type": "string"
+        },
+        "tag": {
+          "pattern": "^v[0-9]+\\.[0-9]+\\.[0-9]+$",
+          "title": "Tag",
+          "type": "string"
+        },
+        "version": {
+          "title": "Version",
+          "type": "string"
+        }
+      },
+      "required": [
+        "tag",
+        "asset",
+        "sha256",
+        "kind",
+        "repository",
+        "architecture",
+        "version",
+        "destination"
+      ],
+      "title": "Theme",
+      "type": "object"
+    },
+    "Tool": {
+      "additionalProperties": false,
+      "properties": {
+        "architecture": {
+          "const": "aarch64",
+          "title": "Architecture",
+          "type": "string"
+        },
+        "asset": {
+          "title": "Asset",
+          "type": "string"
+        },
+        "destination": {
+          "const": "/usr/bin/upx",
+          "title": "Destination",
+          "type": "string"
+        },
+        "executable_sha256": {
+          "pattern": "^[0-9a-f]{64}$",
+          "title": "Executable Sha256",
+          "type": "string"
+        },
+        "kind": {
+          "const": "executable",
+          "title": "Kind",
+          "type": "string"
+        },
+        "member": {
+          "title": "Member",
+          "type": "string"
+        },
+        "mode": {
+          "const": "0755",
+          "title": "Mode",
+          "type": "string"
+        },
+        "repository": {
+          "const": "upx/upx",
+          "title": "Repository",
+          "type": "string"
+        },
+        "sha256": {
+          "pattern": "^[0-9a-f]{64}$",
+          "title": "Sha256",
+          "type": "string"
+        },
+        "tag": {
+          "pattern": "^v[0-9]+\\.[0-9]+\\.[0-9]+$",
+          "title": "Tag",
+          "type": "string"
+        }
+      },
+      "required": [
+        "tag",
+        "asset",
+        "sha256",
+        "kind",
+        "repository",
+        "architecture",
+        "member",
+        "destination",
+        "mode",
+        "executable_sha256"
+      ],
+      "title": "Tool",
+      "type": "object"
+    }
+  },
+  "discriminator": {
+    "mapping": {
+      "apk": "#/$defs/Theme",
+      "executable": "#/$defs/Tool"
+    },
+    "propertyName": "kind"
+  },
+  "oneOf": [
+    {
+      "$ref": "#/$defs/Theme"
+    },
+    {
+      "$ref": "#/$defs/Tool"
+    }
+  ],
+  "title": "External"
+}

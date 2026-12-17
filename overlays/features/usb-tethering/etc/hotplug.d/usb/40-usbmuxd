@@ -1,0 +1,7 @@
+# Avoid the upstream unconditional reset and restart on an unpaired phone.
+# The provisioned daemon handles USB enumeration. Never configure a WAN here.
+if [ "$ACTION" = bind ] && [ -d "/sys$DEVPATH/net" ] &&
+    [ "$(basename "$(readlink "/sys$DEVPATH/driver")")" = ipheth ] &&
+    /etc/init.d/usbmuxd enabled && ! /etc/init.d/usbmuxd running; then
+    /etc/init.d/usbmuxd start
+fi

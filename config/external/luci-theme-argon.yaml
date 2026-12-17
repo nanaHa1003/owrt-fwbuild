@@ -1,0 +1,8 @@
+kind: apk
+repository: jerrykuku/luci-theme-argon
+tag: v3.2.2
+asset: luci-theme-argon-3.2.2-r1.apk
+sha256: acd55dc750842c408e707972c5bf5d7680122898f1a03028eecd95f169478dbc
+architecture: noarch
+version: 3.2.2-r1
+destination: packages

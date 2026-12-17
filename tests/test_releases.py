@@ -667,6 +667,8 @@ def test_fixed_gate(count, status, passed):
     workflow = YAML(typ="safe", pure=True).load(Path(".github/workflows/build.yml"))
     gate = workflow["jobs"]["firmware-checks"]
     env = dict(
+        CHECK_UPX="true",
+        UPX_RESULT="success",
         CHECKS="success",
         PLAN="success",
         COUNT=count,
@@ -684,7 +686,7 @@ def test_fixed_gate(count, status, passed):
     result = subprocess.run(["bash", "-c", gate["steps"][-1]["run"]], env=env)
     assert (result.returncode == 0) == passed
     if passed:
-        for key in ("PLAN", "CHECKS", "MATRIX", "BUILDERS", "MEMBERS"):
+        for key in ("PLAN", "CHECKS", "MATRIX", "BUILDERS", "MEMBERS", "UPX_RESULT"):
             assert subprocess.run(
                 ["bash", "-c", gate["steps"][-1]["run"]], env=env | {key: ""}
             ).returncode

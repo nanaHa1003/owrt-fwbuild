@@ -6,6 +6,7 @@ build_enabled: true
 firmware:
   channel: stable
   filesystem: squashfs
+features: [monitoring, netbird, wifi-full, travel-router, usb-tethering, usb-storage]
 artifacts:
   - type: sysupgrade
     purposes: [upgrade]
