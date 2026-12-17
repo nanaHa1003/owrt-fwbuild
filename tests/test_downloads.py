@@ -78,6 +78,9 @@ def test_signed_pin_consumption(root, monkeypatch):
     monkeypatch.setattr(
         upstream, "download", lambda url, path: path.write_bytes(files[path.name])
     )
+    from openwrt_builder.publication import verify_builder
+
+    monkeypatch.chdir(root)
     pin = root / "pin"
     pin.mkdir()
     _, url, path, signed = upstream.target_index(
@@ -86,6 +89,25 @@ def test_signed_pin_consumption(root, monkeypatch):
     cached = root / "archive" / path.name
     expected = upstream.signed_digest(path, signed)
     assert upstream.ensure_archive(url, cached, signed) == expected
+    from shutil import copytree
+
+    saved = copytree(pin, root / f"work/pins/pin-{version}-test-target-1")
+    record = {
+        **inputs,
+        "version": version,
+        "channel": "stable",
+        "revision": "r1-ab",
+        "image_prefix": "test",
+        "imagebuilder_sha256": expected,
+    }
+    verify_builder(record, config, "1")
+    with pytest.raises(FileNotFoundError):
+        verify_builder(record, config, "2")
+    with pytest.raises(ValueError, match="signed builder"):
+        verify_builder(record | {"imagebuilder_sha256": "b" * 64}, config, "1")
+    (saved / "profiles.json").write_bytes(b"tampered")
+    with pytest.raises(ValueError, match="profile checksum"):
+        verify_builder(record, config, "1")
     files[archive] = b"changed upstream"
     assert upstream.fetch(root, config.upstream, inputs)[1]["imagebuilder_sha256"] == expected
     cached.write_bytes(b"damaged")

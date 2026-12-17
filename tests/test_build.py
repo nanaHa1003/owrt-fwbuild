@@ -198,13 +198,12 @@ def test_conflicting_pattern(root):
 @pytest.mark.parametrize(
     "uses", [[], ["upgrade", "upgrade"], ["install"], ["upgrade", "install"]]
 )
-def test_sysupgrade_purposes(uses):
-    from pathlib import Path
+def test_sysupgrade_purposes(uses, root):
 
     from openwrt_builder.config import resolve
     from openwrt_builder.models import Device
 
-    inputs = resolve(Path.cwd()).devices["cudy-tr3000"]
+    inputs = resolve(root).devices["cudy-tr3000"]
     inputs.pop("overlays")
     inputs["artifacts"][0]["purposes"] = uses
     with pytest.raises(ValueError):
@@ -217,15 +216,14 @@ def test_install_media_contracts():
     from openwrt_builder.config import resolve
 
     devices = resolve(Path.cwd()).devices
-    assert len(devices["rock-pi-e"]["artifacts"]) == 1
-    assert devices["rock-pi-e"]["artifacts"][0]["purposes"] == [
-        "upgrade",
-        "install",
-        "recovery",
-    ]
-    assert devices["gl-mt6000"]["artifacts"][1]["type"] == "factory"
-    assert devices["cudy-tr3000"]["artifacts"][0]["purposes"] == ["upgrade"]
-    assert devices["bpi-r4-pro-4e"]["artifacts"][1]["purposes"] == ["install", "recovery"]
+    purposes = {
+        key: {rule["type"]: rule["purposes"] for rule in device["artifacts"]}
+        for key, device in devices.items()
+    }
+    assert purposes["rock-pi-e"] == {"sysupgrade": ["upgrade", "install", "recovery"]}
+    assert purposes["gl-mt6000"]["factory"] == ["install"]
+    assert purposes["cudy-tr3000"]["sysupgrade"] == ["upgrade"]
+    assert purposes["bpi-r4-pro-4e"]["sdcard"] == ["install", "recovery"]
 
 
 @pytest.mark.parametrize(
