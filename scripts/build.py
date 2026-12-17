@@ -5,11 +5,13 @@ import platform
 import shutil
 import subprocess
 import tempfile
+import zlib
 from datetime import UTC, datetime
 from pathlib import Path
 
 from openwrt_builder.comparison import compare
 from openwrt_builder.config import resolve
+from openwrt_builder.fit import validate_media
 from openwrt_builder.models import Channel
 from openwrt_builder.upstream import apply_abi_fix, digest, extract_builder, fetch
 from openwrt_builder.validation import collect
@@ -70,6 +72,13 @@ def build(device: str, channel: Channel, baseline: Path) -> None:
         print(json.dumps({"generated_files": generated}), flush=True)
         dest.mkdir(parents=True)
         artifacts = collect(output, dest, inputs, metadata)
+        try:
+            media = validate_media(inputs["profile"], dest, artifacts)
+        except (ValueError, OSError, EOFError, zlib.error) as exc:
+            (dest / "validation.json").write_text(
+                json.dumps({"passed": False, "error": str(exc)})
+            )
+            raise
         record = {
             "schema_version": 2,
             "device": device,
@@ -110,6 +119,7 @@ def build(device: str, channel: Channel, baseline: Path) -> None:
                 "revision",
                 "package_changes",
                 "required_artifacts",
+                *media,
             ],
             "hardware_tested": False,
         }

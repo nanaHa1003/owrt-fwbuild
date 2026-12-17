@@ -291,3 +291,8 @@ remain comparison baselines, never publication inputs.
 The [original MT6000 support commit](https://lists.infradead.org/pipermail/lede-commits/2023-December/019756.html)
 identifies the factory path. Confirm the installed bootloader independently.
 The factory artifact does not authorize changing boot components.
+
+R4 Pro 4E validation uses `fdtget` from device-tree-compiler to follow the
+base and WAN PHY, WAN SFP, CN13 and CN14 FIT references observed at
+`r39419-5e5b4b3dbe`. It checks the SD GPT signature and gzip stream separately.
+Neither check establishes boot selection or hardware compatibility.

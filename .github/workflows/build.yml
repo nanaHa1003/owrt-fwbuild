@@ -116,7 +116,7 @@ jobs:
       - name: Install ImageBuilder prerequisites
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential file gawk gettext libncurses-dev libssl-dev rsync unzip wget xxd xsltproc zlib1g-dev zstd
+          sudo apt-get install -y device-tree-compiler build-essential file gawk gettext libncurses-dev libssl-dev rsync unzip wget xxd xsltproc zlib1g-dev zstd
       - name: Resolve release baseline
         env:
           GH_TOKEN: ${{ github.token }}
@@ -137,6 +137,12 @@ jobs:
           path: ${{ env.BUNDLE }}/
           if-no-files-found: error
           retention-days: ${{ github.event_name == 'pull_request' && 3 || 14 }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: diagnostics-${{ matrix.device }}-${{ github.run_attempt }}
+          path: ${{ env.BUNDLE }}/validation.json
+          if-no-files-found: ignore
       - name: Report failed stable migration test
         if: failure() && matrix.migration
         run: echo '::warning::Stable migration candidate failed. Keep the configured snapshot.'
