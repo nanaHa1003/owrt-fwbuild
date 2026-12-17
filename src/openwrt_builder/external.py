@@ -9,6 +9,7 @@ import struct
 import tarfile
 import zlib
 from pathlib import Path, PurePosixPath
+from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 from .models import External, Theme, Tool
@@ -20,8 +21,11 @@ DEPENDENCIES = set(
 )
 
 
-def read(url: str) -> bytes:
-    with urlopen(Request(url, headers={"User-Agent": "owrt-fwbuild"}), timeout=60) as response:
+def read(url: str, *, token: str | None = None) -> bytes:
+    request = Request(url, headers={"User-Agent": "owrt-fwbuild"})
+    if token and url.startswith("https://api.github.com/repos/"):
+        request.add_unredirected_header("Authorization", f"Bearer {token}")
+    with urlopen(request, timeout=60) as response:
         data = response.read(LIMIT + 1)
     if len(data) > LIMIT:
         raise ValueError("External asset too large")
@@ -129,11 +133,31 @@ def extract_tool(data: bytes, member: str) -> bytes:
     return binary
 
 
-def resolve_asset(provider: Theme | Tool, tag: str) -> tuple[Theme | Tool, bytes]:
+def resolve_asset(
+    provider: Theme | Tool, tag: str, *, token: str | None = None
+) -> tuple[Theme | Tool, bytes]:
     if not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", tag):
         raise ValueError("Expected a stable release tag")
     repo = provider.repository
-    release = json.loads(read(f"https://api.github.com/repos/{repo}/releases/tags/{tag}"))
+    try:
+        release = json.loads(
+            read(f"https://api.github.com/repos/{repo}/releases/tags/{tag}", token=token)
+        )
+    except HTTPError as exc:
+        if exc.code in (403, 429):
+            # Only report numeric quota headers, never request credentials or response bodies.
+            mode = "authenticated" if token else "anonymous"
+            exc.add_note(f"GitHub release metadata for {repo} {tag} ({mode}).")
+            for header in (
+                "X-RateLimit-Limit",
+                "X-RateLimit-Remaining",
+                "X-RateLimit-Reset",
+                "Retry-After",
+            ):
+                value = (exc.headers or {}).get(header, "")
+                if re.fullmatch(r"[0-9]{1,12}", value):
+                    exc.add_note(f"{header}: {value}")
+        raise
     if release["tag_name"] != tag or release["draft"] or release["prerelease"]:
         raise ValueError("Expected a published stable release")
     base = f"upx-{tag[1:]}-arm64_linux"
@@ -164,8 +188,8 @@ def resolve_asset(provider: Theme | Tool, tag: str) -> tuple[Theme | Tool, bytes
     return External.model_validate(values).root, data
 
 
-def verified_asset(pin: Theme | Tool) -> bytes:
-    current, payload = resolve_asset(pin, pin.tag)
+def verified_asset(pin: Theme | Tool, *, token: str | None = None) -> bytes:
+    current, payload = resolve_asset(pin, pin.tag, token=token)
     if current != pin:
         raise ValueError("External pin differs from the verified upstream release")
     return payload
@@ -190,7 +214,9 @@ exit 0
 """
 
 
-def stage_external(pins: dict, builder: Path, files: Path, architecture: str) -> list[str]:
+def stage_external(
+    pins: dict, builder: Path, files: Path, architecture: str, *, token: str | None = None
+) -> list[str]:
     settings = (builder / ".config").read_text().splitlines()
     packages = []
     for name, values in pins.items():
@@ -216,7 +242,7 @@ def stage_external(pins: dict, builder: Path, files: Path, architecture: str) ->
                 raise ValueError("UPX requires a verified AArch64 target")
             path = files / pin.destination[1:]
         path.parent.mkdir(parents=True, exist_ok=True)
-        payload = verified_asset(pin)
+        payload = verified_asset(pin, token=token)
         if isinstance(pin, Theme):
             inspect_theme(payload, files)
         with path.open("xb") as stream:

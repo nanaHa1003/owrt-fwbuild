@@ -101,7 +101,7 @@ def test_signed_pin_consumption(root, monkeypatch):
         "imagebuilder_sha256": expected,
     }
     verify_builder(record, config, "1")
-    with pytest.raises(FileNotFoundError):
+    with pytest.raises(ValueError, match="Unexpected pin directory name"):
         verify_builder(record, config, "2")
     with pytest.raises(ValueError, match="signed builder"):
         verify_builder(record | {"imagebuilder_sha256": "b" * 64}, config, "1")

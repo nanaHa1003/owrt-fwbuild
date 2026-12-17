@@ -125,4 +125,14 @@ unexpected dependencies.
 After review, repeat the command with `--write` to update the complete pin.
 Review `git diff -- config/external`, rerun configuration validation and tests,
 and inspect hosted candidates. Builds repeat verification and fail on unresolved
-pins. No credentials, floating downloads or first-boot installers are required.
+pins. Local inspection needs no credentials. Hosted jobs use the existing
+read-only workflow token for GitHub release metadata to avoid shared anonymous
+rate limits. Redirects, asset downloads and ImageBuilder receive no token.
+
+For a GitHub metadata HTTP 403 or 429, inspect the failing step for the repository,
+tag, authentication mode and available numeric quota headers. A 403 alone does
+not establish a rate limit. If `X-RateLimit-Remaining` is zero, wait until after
+`X-RateLimit-Reset` (UTC epoch seconds). Honor `Retry-After` in seconds. For a
+confirmed secondary limit without timing information, wait at least one minute.
+Follow [GitHub's retry guidance](https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api)
+before rerunning all jobs for a fresh set of pins.

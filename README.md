@@ -261,6 +261,13 @@ the build. Both manifests require unique `name - version` lines. The first
 build also validates the entire manifest before reporting a null baseline. Inspect package
 changes and image sizes because feeds can change between builds.
 
+If builder preparation, image creation or validation fails, inspect the Actions artifact
+`diagnostics-<device>-<attempt>`. Its `validation.json` records the failed
+stage and a sanitized reason. The original error still fails the job.
+Incomplete files are not uploaded as candidates or release members.
+Failures before the build script starts, including a failed preparation job,
+can occur before this report exists.
+
 ### Publication policy
 
 All current devices are provisional. Even with `RELEASES_ENABLED=true`,
@@ -298,6 +305,12 @@ the same attempt's candidate artifacts into the extracted preview directory
 and run `sha256sum -c sha256sums` there. The preview omits duplicate firmware
 uploads. Its build records retain `release_member: false`. Publication always
 requires a fresh full build. Never edit flags or checksums.
+
+Preview and publication inspect the firmware and signed pin downloads
+independently. A single match extracts directly into its download directory.
+Multiple matches retain their artifact directories. Two profiles may share
+one flat pin. Mixed layouts, links and incomplete bundles fail validation.
+Keep each download intact and never combine files from different devices.
 
 Only the serialized publishing job has write access. It rechecks the
 configuration and main HEAD, requires one complete set from this run and

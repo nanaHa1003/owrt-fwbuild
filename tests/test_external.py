@@ -238,7 +238,7 @@ def test_release_evidence(monkeypatch, issue):
     monkeypatch.setattr(
         ex,
         "read",
-        lambda url: json.dumps(release).encode() if "api.github.com" in url else data,
+        lambda url, **kwargs: json.dumps(release).encode() if "api.github.com" in url else data,
     )
     if issue == "ok":
         assert ex.verified_asset(pin) == data
@@ -311,3 +311,69 @@ def test_pin_diff_against_legacy_and_current_baselines(tmp_path):
     assert diff({}) == {"tool": {"before": pins["tool"], "after": None}}
     changed = pins["tool"] | {"sha256": "b" * 64}
     assert diff({"tool": changed}) == {"tool": {"before": pins["tool"], "after": changed}}
+
+
+def test_release_token_is_scoped_to_initial_metadata_request(monkeypatch):
+    from io import BytesIO
+    from urllib.request import HTTPRedirectHandler
+
+    from openwrt_builder import external
+
+    requests = []
+
+    def capture(request, timeout):
+        requests.append(request)
+        return BytesIO(b"fixture")
+
+    monkeypatch.setattr(external, "urlopen", capture)
+    api = "https://api.github.com/repos/upx/upx/releases/tags/v1.2.3"
+    asset = "https://github.com/upx/upx/releases/download/v1.2.3/tool"
+    external.read(api, token="test-only")
+    external.read(api)
+    external.read(asset, token="test-only")
+    external.read("https://api.github.com.example.org/repos/demo", token="test-only")
+    first = requests[0]
+    assert first.get_header("Authorization") == "Bearer test-only"
+    redirect = HTTPRedirectHandler().redirect_request(first, None, 302, "", {}, asset)
+    for request in [*requests[1:], redirect]:
+        assert not request.has_header("Authorization")
+
+
+@pytest.mark.parametrize(("status", "token"), [(403, None), (429, "test-only")])
+def test_quota_diagnostics_exclude_credentials(root, catalog, monkeypatch, status, token):
+    from urllib.error import HTTPError
+
+    from openwrt_builder import external
+    from openwrt_builder.config import load
+    from openwrt_builder.models import External
+
+    pin = load(catalog / "upx.yaml", External).root
+    error = HTTPError(
+        "https://example.org",
+        status,
+        "denied",
+        {
+            "X-RateLimit-Remaining": "0",
+            "X-RateLimit-Reset": "12345",
+            "Retry-After": "90",
+            "X-RateLimit-Limit": "sensitive",
+            "Other": "sensitive",
+        },
+        None,
+    )
+
+    def reject(url, **kwargs):
+        assert kwargs["token"] == token
+        raise error
+
+    monkeypatch.setattr(external, "read", reject)
+    with pytest.raises(HTTPError) as caught:
+        external.verified_asset(pin, token=token)
+    assert caught.value is error
+    assert error.__notes__ == [
+        f"GitHub release metadata for {pin.repository} {pin.tag} "
+        + ("(authenticated)." if token else "(anonymous)."),
+        "X-RateLimit-Remaining: 0",
+        "X-RateLimit-Reset: 12345",
+        "Retry-After: 90",
+    ]

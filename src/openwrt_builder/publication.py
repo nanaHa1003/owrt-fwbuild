@@ -12,7 +12,49 @@ from .releases import gh, list_pages, next_tag
 from .upstream import digest, signed_digest, target_index
 
 
+def artifact_directories(root: Path) -> list[Path]:
+    """Handle independent single and multiple download-artifact matches."""
+    if root.is_symlink() or not root.is_dir():
+        raise ValueError("Invalid artifact root")
+    entries = sorted(root.iterdir())
+    if any(entry.is_symlink() for entry in entries):
+        raise ValueError("Unexpected artifact link")
+    if all(entry.is_dir() for entry in entries):
+        return entries
+    if all(entry.is_file() for entry in entries):
+        return [root]
+    raise ValueError("Mixed or unsafe artifact layout")
+
+
+def regular_files(directory: Path) -> set[str]:
+    if directory.is_symlink() or not directory.is_dir():
+        raise ValueError("Invalid artifact directory")
+    names = set()
+    for entry in directory.iterdir():
+        if entry.is_symlink() or not entry.is_file() or entry.stat().st_nlink != 1:
+            raise ValueError("Expected regular artifact files without links")
+        names.add(entry.name)
+    return names
+
+
+def discover_bundles(root: Path, env: dict, *, full_preview: bool) -> list[Path]:
+    # A flat download counts as one bundle. Stage enforces trusted membership.
+    bundles = artifact_directories(root)
+    prefix = "candidate" if full_preview else "release"
+    for bundle in bundles:
+        if "build.json" not in regular_files(bundle):
+            raise ValueError("Missing bundle metadata")
+        if bundle != root:
+            device = json.loads((bundle / "build.json").read_bytes())["device"]
+            if bundle.name != f"{prefix}-{device}-{env['GITHUB_RUN_ATTEMPT']}":
+                raise ValueError("Unexpected bundle directory name")
+    return bundles
+
+
 def validate_bundle(directory: Path) -> tuple[dict, dict[str, str]]:
+    files = regular_files(directory)
+    if not {"build.json", "validation.json"} <= files:
+        raise ValueError("Missing bundle metadata")
     record = json.loads((directory / "build.json").read_bytes())
     validation = json.loads((directory / "validation.json").read_bytes())
     if record.get("schema_version") != 2:
@@ -33,14 +75,12 @@ def validate_bundle(directory: Path) -> tuple[dict, dict[str, str]]:
             raise ValueError("Unexpected artifact name or type")
         names.add(name)
         types.add(image["type"])
-    if "sysupgrade" not in types or {p.name for p in directory.iterdir()} != names | {
-        "sha256sums"
-    }:
+    if "sysupgrade" not in types or files != names | {"sha256sums"}:
         raise ValueError("Incomplete or unexpected release files")
     hashes = {}
     for name in sorted(names | {"sha256sums"}):
         path = directory / name
-        if path.is_symlink() or not path.is_file() or not path.stat().st_size:
+        if not path.stat().st_size:
             raise ValueError(f"Invalid release file: {name}")
         with path.open("rb") as stream:
             hashes[name] = hashlib.file_digest(stream, "sha256").hexdigest()
@@ -141,7 +181,20 @@ def verify_builder(record: dict, config, attempt: str) -> None:
     version = record["version"] if stable else "snapshot"
     target = record["target"]
     key = f"{version}-{target.replace('/', '-')}"
-    pin = Path("work/pins") / f"pin-{key}-{attempt}"
+    root = Path("work/pins")
+    if root.parent.is_symlink():
+        raise ValueError("Invalid pin workspace")
+    pins = artifact_directories(root)
+    for path in pins:
+        if path != root and not (
+            path.name.startswith("pin-") and path.name.endswith(f"-{attempt}")
+        ):
+            raise ValueError("Unexpected pin directory name")
+        if regular_files(path) != {"sha256sums", "sha256sums.sig", "profiles.json"}:
+            raise ValueError("Missing or unexpected pin files")
+    pin = root if pins == [root] else root / f"pin-{key}-{attempt}"
+    if pin not in pins:
+        raise ValueError("Missing required builder pin")
     index, _, archive, sums = target_index(
         pin, config.upstream, target, stable=stable, pinned=True
     )

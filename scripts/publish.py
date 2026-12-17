@@ -4,7 +4,7 @@ import os
 import subprocess
 from pathlib import Path
 
-from openwrt_builder.publication import publish, stage
+from openwrt_builder.publication import discover_bundles, publish, stage
 
 parser = argparse.ArgumentParser(
     description="Verify and preview an aggregate release or one candidate."
@@ -19,10 +19,15 @@ if (args.apply or args.preview_dir) and subprocess.check_output(
     ["git", "rev-parse", "HEAD"], text=True
 ).strip() != os.environ["GITHUB_SHA"]:
     parser.error("Assembly requires checkout of the selected commit")
-bundles = [args.directory] if args.device else list(args.directory.iterdir())
+env = dict(os.environ)
+bundles = (
+    [args.directory]
+    if args.device
+    else discover_bundles(args.directory, env, full_preview=bool(args.preview_dir))
+)
 if args.preview_dir:
     args.preview_dir.mkdir()
-    result = stage(bundles, args.preview_dir, dict(os.environ), apply=False, full_preview=True)
+    result = stage(bundles, args.preview_dir, env, apply=False, full_preview=True)
 else:
-    result = publish(bundles, dict(os.environ), apply=args.apply, preview=args.device)
+    result = publish(bundles, env, apply=args.apply, preview=args.device)
 print(json.dumps(result, sort_keys=True))

@@ -1,6 +1,8 @@
 """Check requested capabilities against the installed image, including upstream defaults."""
 
 import re
+import shlex
+import stat
 from pathlib import Path
 
 OPTIONAL = {
@@ -45,18 +47,69 @@ def check_capabilities(installed: dict[str, str], requests: list[str]) -> None:
 
 
 def executable(root: Path, path: Path) -> bool:
-    if path.is_symlink():
-        link = path.readlink()
-        path = root / link.relative_to("/") if link.is_absolute() else path.parent / link
-    return (
-        path.resolve().is_relative_to(root.resolve())
-        and path.is_file()
-        and bool(path.stat().st_mode & 0o111)
-    )
+    """Resolve each component inside the target, including absolute alternatives."""
+    pending = list(path.relative_to(root).parts)
+    current = root
+    links = 0
+    try:
+        while pending:
+            part = pending.pop(0)
+            if part == "..":
+                if current == root:
+                    return False
+                current = current.parent
+                continue
+            entry = current / part
+            info = entry.lstat()
+            if stat.S_ISLNK(info.st_mode):
+                links += 1
+                if links > 40:
+                    return False
+                link = entry.readlink()
+                if link.is_absolute():
+                    current = root
+                    link = link.relative_to(link.anchor)
+                pending[:0] = link.parts
+            elif stat.S_ISDIR(info.st_mode):
+                current = entry
+            else:
+                return (
+                    not pending
+                    and stat.S_ISREG(info.st_mode)
+                    and info.st_size > 0
+                    and bool(info.st_mode & 0o111)
+                )
+    except OSError:
+        return False
+    return False
+
+
+def check_travelmate(config: str) -> None:
+    """Accept only an unambiguous disabled setting in the named global section."""
+    in_global = seen_global = False
+    settings = []
+    for line in config.splitlines():
+        lexer = shlex.shlex(line, posix=True, punctuation_chars=";")
+        lexer.whitespace_split = True
+        tokens = list(lexer)
+        if ";" in tokens:
+            raise ValueError("Expected one Travelmate directive per line")
+        if not tokens:
+            continue
+        if tokens[0] == "config":
+            in_global = tokens[2:] == ["global"]
+            if in_global:
+                if seen_global or tokens[1] != "travelmate":
+                    raise ValueError("Invalid or duplicate Travelmate global section")
+                seen_global = True
+        elif in_global and tokens[1:2] == ["trm_enabled"]:
+            settings.append(tokens)
+    if settings != [["option", "trm_enabled", "0"]]:
+        raise ValueError("Travelmate must have exactly one disabled global setting")
 
 
 def check_root(root: Path, requests: list[str]) -> dict:
-    if not (root / "etc/init.d").is_dir():
+    if root.is_symlink() or not (root / "etc/init.d").is_dir():
         raise ValueError("Missing prepared root filesystem")
     disabled = disabled_services(requests)
     for service in disabled:
@@ -82,10 +135,8 @@ def check_root(root: Path, requests: list[str]) -> dict:
             for d in ("usr/bin", "usr/libexec", "usr/lib", "usr/sbin", "bin", "sbin")
         ):
             raise ValueError(f"Missing installed command: {command}")
-    if "travelmate" in requests and not re.search(
-        r"""option\s+trm_enabled\s+['"]?0""", (root / "etc/config/travelmate").read_text()
-    ):
-        raise ValueError("Travelmate must start disabled")
+    if "travelmate" in requests:
+        check_travelmate((root / "etc/config/travelmate").read_text())
     return {
         "disabled_services": disabled,
         "commands": [v for k, v in binaries.items() if k in requests],
