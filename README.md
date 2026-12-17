@@ -98,7 +98,7 @@ unresolved. Check the board label, storage and bootloader history directly.
 | --- | --- |
 | GL-MT6000 | Match the board to `glinet_gl-mt6000` and confirm the installed flash layout. |
 | TR3000 | Verify each unit has 256 MB of flash, the R103 identifier and the stock partition layout. |
-| Rock Pi E | Confirm the board revision, SoC, boot medium and filesystem. RAM size alone cannot identify the board. |
+| Rock Pi E | The maintainer confirmed v1.2.1. The selected profile remains provisional. |
 | R4 Pro 4E | Use PHY WAN with the shared sysupgrade ITB. |
 
 Compare the exact profile key, `supported_devices` and `images` in the selected
@@ -329,7 +329,7 @@ The factory artifact does not authorize changing boot components.
 
 R4 Pro 4E validation uses `fdtget` from device-tree-compiler to follow the
 base and WAN PHY, WAN SFP, CN13 and CN14 FIT references observed at
-`r39419-5e5b4b3dbe`. It checks the SD GPT signature and gzip stream separately.
+`r39419-5e5b4b3dbe`. It checks the primary SD GPT, production FIT and gzip stream separately.
 Neither check establishes boot selection or hardware compatibility.
 
 See [ImageBuilder downloads](docs/imagebuilder.md) for sharing and measurement.

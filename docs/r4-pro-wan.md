@@ -10,6 +10,23 @@ references a corresponding flat device tree image. The base configuration
 is `config-mt7988a-bananapi-bpi-r4-pro-4e`. U-Boot selects overlays before
 Linux starts. Renaming the ITB cannot change that selection.
 
+## SD integrity checks
+
+The archived image declares a larger disk than the compressed payload
+expands to. Its final `production` partition begins at LBA 131072. The
+remaining 19,136,516 bytes match the upgrade ITB before the
+[fwtool trailer and metadata](https://github.com/openwrt/fwtool/blob/master/fwtool.c).
+These measurements explain the check. They are not fixed offsets or sizes
+in the validator.
+
+The validator checks the primary GPT header and entry array CRCs, 512-byte
+sector layout, nonoverlapping usable ranges and the production payload
+against the same build's FIT. It reads through the gzip trailer. The final
+partition can extend past the file, but its entire FIT must be present.
+This does not validate a backup GPT, authenticate internal boot components
+or establish that the medium boots. Revisit the check if the upstream
+recipe changes its partition layout or FIT packaging.
+
 ## Boot media
 
 The [U-Boot patch](https://github.com/openwrt/openwrt/blob/5e5b4b3dbeaef80b9eddaf3079f7b99f0d2a605f/package/boot/uboot-mediatek/patches/473-add-bpi-r4-pro-4e.patch#L490-L675)
