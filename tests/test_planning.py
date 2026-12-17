@@ -122,3 +122,35 @@ def test_added_and_removed_devices(root, base):
     result = plan(root, base=base)
     assert selected(result) == ["new"]
     assert result["reasons"]["gl-mt6000"] == "removed"
+
+
+@pytest.mark.parametrize(
+    "path,scope",
+    [
+        ("scripts/cleanup.py", "none"),
+        ("scripts/publish.py", "none"),
+        ("src/openwrt_builder/releases.py", "none"),
+        ("tests/test_example.py", "none"),
+        ("scripts/build.py", "image"),
+        ("src/openwrt_builder/upstream.py", "image"),
+        ("src/openwrt_builder/validation.py", "validation"),
+        ("scripts/unknown.py", "validation"),
+        (".github/workflows/build.yml", "validation"),
+    ],
+)
+def test_dependency_scope(root, base, path, scope):
+    file = root / path
+    file.parent.mkdir(parents=True, exist_ok=True)
+    file.write_text("changed")
+    result = plan(root, base=base)
+    assert result["change_scope"] == scope
+    assert selected(result) == ([] if scope == "none" else STABLE)
+    assert result["manual_snapshots"] == ([] if scope == "none" else [SNAPSHOT])
+
+
+def test_publish_step_only(root, base):
+    for folder in (root, base):
+        path = folder / ".github/workflows/build.yml"
+        path.parent.mkdir(parents=True)
+        path.write_text(f"jobs:\n  publish:\n    name: {folder.name}")
+    assert selected(plan(root, base=base)) == []

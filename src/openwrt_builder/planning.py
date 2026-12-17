@@ -2,16 +2,50 @@ import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from ruamel.yaml import YAML
+
 from .config import Configuration, resolve
 from .models import Channel
 from .upstream import download, target_index
 
 
-def core_inputs(root: Path) -> dict[Path, bytes]:
-    paths = [root / "pyproject.toml"]
-    for directory in ("scripts", "src"):
-        paths.extend((root / directory).rglob("*.py"))
-    return {path.relative_to(root): path.read_bytes() for path in paths if path.is_file()}
+def change_scope(root: Path, base: Path) -> str:
+    """Separate firmware production from validation and release administration."""
+    workflow = Path(".github/workflows/build.yml")
+    paths = {workflow, Path("pyproject.toml")}
+    for checkout in (root, base):
+        for directory in ("src", "scripts"):
+            paths.update(p.relative_to(checkout) for p in (checkout / directory).rglob("*.py"))
+    scope = "none"
+    for path in sorted(paths):
+        before, after = (
+            p.read_bytes() if p.is_file() else None for p in (base / path, root / path)
+        )
+        if before == after:
+            continue
+        if path == workflow and before and after:
+            left, right = (YAML(typ="safe", pure=True).load(data) for data in (before, after))
+            if isinstance(left, dict) and isinstance(right, dict):
+                for config in (left, right):
+                    config.get("jobs", {}).pop("publish", None)
+                if left == right:
+                    continue
+        if str(path) in {
+            "scripts/publish.py",
+            "scripts/cleanup.py",
+            "src/openwrt_builder/publication.py",
+            "src/openwrt_builder/releases.py",
+        }:
+            continue
+        if str(path) in {
+            "scripts/build.py",
+            "src/openwrt_builder/upstream.py",
+            "src/openwrt_builder/config.py",
+            "pyproject.toml",
+        }:
+            return "image"
+        scope = "validation"
+    return scope
 
 
 def stable_support(config: Configuration, targets: Path | None) -> dict[str, str]:
@@ -86,7 +120,7 @@ def plan(
     if channel and not device:
         raise ValueError("A channel override requires --device")
     previous = resolve(base) if base and not device else None
-    core_changed = previous is not None and core_inputs(root) != core_inputs(base)
+    scope = change_scope(root, base) if previous else "none"
     if verify_update and (not previous or stable_targets):
         raise ValueError("--verify-update requires --base and official indexes")
     version = current.upstream.stable.version
@@ -129,8 +163,8 @@ def plan(
             reason = "configuration_changed"
         elif getattr(previous.upstream, configured) != getattr(current.upstream, configured):
             reason = "upstream_changed"
-        elif core_changed:
-            reason = "core_changed"
+        elif scope != "none":
+            reason = f"{scope}_changed"
         else:
             reasons[key] = "unchanged"
             continue
@@ -164,4 +198,5 @@ def plan(
         "manual_snapshots": reminders,
         "stable_support": support,
         "stable_update": updated,
+        "change_scope": scope,
     }

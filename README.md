@@ -37,8 +37,9 @@ The first command selects all enabled stable devices. For comparisons, point
 `--base` at a complete previous checkout with valid configuration. Both
 scripts accept `--root` for the current checkout. The planner compares
 resolved inputs including feature references, file hashes and modes.
-Changes to Python files in `src/` or `scripts/`, or to `pyproject.toml`,
-affect all devices. Documentation alone leaves `matrix.include` empty.
+ImageBuilder code, configuration resolution and build dependencies affect
+all devices. Validation, uncertain Python changes and build workflow edits
+exercise candidates. Publishing, cleanup and test edits use fixture checks. Documentation alone leaves `matrix.include` empty.
 
 Use the JSON `matrix` for GitHub Actions, skipping downstream jobs when
 `include` is empty. Inspect `reasons` and `manual_snapshots` for exclusions.
@@ -62,7 +63,11 @@ hyphens, starting with a letter or digit. Set the stable version once in
 - Combine `config/common.yaml`, referenced `config/features/<name>.yaml`
   files and device packages. Use `packages: [htop, -ppp]` to add and remove
   packages relative to upstream defaults. Changes are sorted and deduplicated.
-  Adding and removing the same name fails.
+  Adding and removing the same name fails. For example, common
+  `packages: [luci]`, feature `packages: [htop]` and device
+  `packages: [htop, -ppp]` resolve to `[-ppp, htop, luci]`. Both the feature
+  and the device requested htop, so dropping just one request retains it.
+  These examples are not a production inventory.
 - Put optional public files under `overlays/common/`, `overlays/features/<name>/`
   or `overlays/devices/<id>/` relative to the firmware root. For example,
   `overlays/common/etc/example` maps to `/etc/example`. Only regular files
