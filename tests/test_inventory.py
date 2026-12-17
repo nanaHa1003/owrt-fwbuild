@@ -54,3 +54,47 @@ def test_zram_keeps_upstream_startup(tmp_path):
     check_root(tmp_path, ["zram-swap"])
     with pytest.raises(ValueError, match="kmod-zram"):
         check_capabilities({}, ["zram-swap"])
+
+
+@pytest.mark.parametrize(
+    ("config", "disabled"),
+    [
+        ("config travelmate 'global'\n option trm_enabled '0' # disabled", True),
+        (
+            'config travelmate "global"\n option trm_enabled 0\n'
+            "config uplink\n option trm_enabled 1",
+            True,
+        ),
+        ("config travelmate global\noption trm_enabled 1", False),
+        ("config travelmate global\n# option trm_enabled 0", False),
+        ("config travelmate global\n# option trm_enabled 0\noption trm_enabled 1", False),
+        ("config travelmate global\noption trm_enabled 0\noption trm_enabled 1", False),
+        ("config travelmate global\noption trm_enabled 0\noption trm_enabled 0", False),
+        ("config travelmate global\noption trm_enabled 0\nconfig travelmate global", False),
+        ("config travelmate global\noption trm_enabled 00", False),
+        ("config travelmate global\noption trm_enabled 0extra", False),
+        ("config travelmate global\nlist trm_enabled 0", False),
+        ("config travelmate global\noption trm_enabled 0\nlist trm_enabled 1", False),
+        ("config travelmate global\noption trm_debug 0", False),
+        ("config travelmate global\nconfig uplink\noption trm_enabled 0", False),
+        ("config other global\noption trm_enabled 0", False),
+        ("config travelmate guest\noption trm_enabled 0", False),
+        (
+            "config travelmate global\noption trm_enabled 0\n"
+            "option trm_debug 0; option trm_enabled 1",
+            False,
+        ),
+        ("option trm_enabled 0", False),
+        ("", False),
+    ],
+)
+def test_travelmate_global_setting(tmp_path, config, disabled):
+    (tmp_path / "etc/init.d").mkdir(parents=True)
+    (tmp_path / "etc/init.d/travelmate").touch()
+    (tmp_path / "etc/config").mkdir()
+    (tmp_path / "etc/config/travelmate").write_text(config)
+    if disabled:
+        check_root(tmp_path, ["travelmate"])
+    else:
+        with pytest.raises(ValueError, match="Travelmate"):
+            check_root(tmp_path, ["travelmate"])
