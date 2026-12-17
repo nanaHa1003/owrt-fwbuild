@@ -95,7 +95,7 @@ unresolved. Check the board label, storage and bootloader history directly.
 | GL-MT6000 | Match the board to `glinet_gl-mt6000` and confirm the installed flash layout. |
 | TR3000 | Verify each unit has 256 MB of flash, the R103 identifier and the stock partition layout. |
 | Rock Pi E | Confirm the board revision, SoC, boot medium and filesystem. RAM size alone cannot identify the board. |
-| R4 Pro 4E | Confirm storage and boot selection. Validate PHY and SFP WAN separately on hardware. |
+| R4 Pro 4E | Use PHY WAN with the shared sysupgrade ITB. |
 
 Compare the exact profile key, `supported_devices` and `images` in the selected
 release's `profiles.json`. For example, the 25.12.6
@@ -304,4 +304,4 @@ Neither check establishes boot selection or hardware compatibility.
 
 See [ImageBuilder downloads](docs/imagebuilder.md) for sharing and measurement.
 
-See [R4 Pro boot media and WAN selection](docs/r4-pro-wan.md) for the open first-boot decision.
+See [R4 Pro boot media and WAN selection](docs/r4-pro-wan.md) for the PHY WAN selection and upstream defaults.

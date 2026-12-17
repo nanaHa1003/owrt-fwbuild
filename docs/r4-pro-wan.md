@@ -1,6 +1,7 @@
 # R4 Pro 4E WAN selection
 
-Keep one sysupgrade ITB. At snapshot `r39419-5e5b4b3dbe`, the
+This deployment uses PHY WAN (`mt7988a-bananapi-bpi-r4-pro-4e-wan-phy`).
+Keep one shared sysupgrade ITB. At snapshot `r39419-5e5b4b3dbe`, the
 [Filogic recipe](https://github.com/openwrt/openwrt/blob/5e5b4b3dbeaef80b9eddaf3079f7b99f0d2a605f/target/linux/mediatek/image/filogic.mk#L837-L891)
 includes both WAN options. The archived
 [manual candidate](https://github.com/nanaHa1003/owrt-fwbuild/actions/runs/49748826750)
@@ -31,7 +32,7 @@ No such action is part of this project. The actual environment, boot straps,
 recovery contents, installation behavior and link operation remain untested.
 Recheck sources at each snapshot revision.
 
-## Open decision
+## First-boot options
 
 - **PHY on first kernel boot.** A deliberate pre-boot selection can use
   existing U-Boot if supported. An unattended factory default would require
@@ -47,5 +48,5 @@ Recheck sources at each snapshot revision.
   and stop on errors or ambiguity. A saved SFP value alone does not prove
   intent. Upgrades and repeated runs must never trigger another reboot.
 
-Neither option is selected. There is no bootloader fork, environment writer,
-reboot script or change to the default WAN in this repository.
+The build preserves the upstream boot components and both WAN overlays.
+It does not write the boot environment or schedule a reboot.
