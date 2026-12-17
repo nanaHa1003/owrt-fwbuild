@@ -5,7 +5,6 @@ import platform
 import shutil
 import subprocess
 import tempfile
-import zlib
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -17,6 +16,42 @@ from openwrt_builder.inventory import check_capabilities, check_root, disabled_s
 from openwrt_builder.models import Channel
 from openwrt_builder.upstream import apply_abi_fix, digest, extract_builder, fetch
 from openwrt_builder.validation import collect
+
+# Report only known descriptions. Tool output and exception messages may include
+# paths, configuration values or command arguments unsuitable for an artifact.
+VALIDATION_ERRORS = {
+    "collection": "Could not collect a valid manifest and required images.",
+    "root_discovery": "Expected one prepared target filesystem.",
+    "capabilities": "Installed packages failed capability checks.",
+    "external": "External package or executable verification failed.",
+    "inventory": "Installed commands or service defaults failed validation.",
+    "media": "Firmware media failed integrity or layout checks.",
+    "comparison": "Could not compare the candidate with its baseline.",
+}
+
+
+def validation_error(stage: str, exc: Exception) -> str:
+    if isinstance(exc, ValueError):
+        for prefix in (
+            "Invalid manifest entry",
+            "Duplicate manifest package",
+            "Missing required package",
+            "Forbidden package present",
+            "Missing image capabilities",
+            "Missing installed command",
+            "Missing or unexpectedly enabled service",
+            "Malformed FIT or missing",
+            "Invalid FIT reference",
+            "Invalid FIT image type",
+            "Unexpected default FIT configuration",
+            "Invalid SD GPT header or bounds",
+            "Truncated or corrupt GPT partition table",
+        ):
+            if str(exc).startswith(prefix):
+                if prefix == "Malformed FIT or missing":
+                    return "Malformed FIT or missing node or property."
+                return prefix + "."
+    return VALIDATION_ERRORS[stage]
 
 
 def stage_files(root: Path, dest: Path, device: str, inputs: dict) -> None:
@@ -73,20 +108,34 @@ def build(device: str, channel: Channel, baseline: Path) -> None:
             cwd=builder,
             check=True,
         )
-        generated = sorted(file.name for file in output.iterdir() if file.is_file())
-        print(json.dumps({"generated_files": generated}), flush=True)
         dest.mkdir(parents=True)
-        artifacts, installed = collect(output, dest, inputs, metadata)
-        (root,) = builder.glob("build_dir/target-*/root-" + inputs["target"].split("/")[0])
-        check_capabilities(installed, inputs["packages"])
-        check_external(pins, builder, root, installed, inputs["firmware"]["filesystem"])
-        inventory = check_root(root, inputs["packages"])
+        stage = "collection"
         try:
+            generated = sorted(file.name for file in output.iterdir() if file.is_file())
+            print(json.dumps({"generated_files": generated}), flush=True)
+            artifacts, installed = collect(output, dest, inputs, metadata)
+            stage = "root_discovery"
+            (root,) = builder.glob("build_dir/target-*/root-" + inputs["target"].split("/")[0])
+            if root.is_symlink() or not root.is_dir():
+                raise ValueError("Invalid prepared target root")
+            stage = "capabilities"
+            check_capabilities(installed, inputs["packages"])
+            stage = "external"
+            check_external(pins, builder, root, installed, inputs["firmware"]["filesystem"])
+            stage = "inventory"
+            inventory = check_root(root, inputs["packages"])
+            stage = "media"
             media = validate_media(inputs["profile"], dest, artifacts)
-        except (ValueError, OSError, EOFError, zlib.error) as exc:
-            (dest / "validation.json").write_text(
-                json.dumps({"passed": False, "error": str(exc)})
+            stage = "comparison"
+            changes = compare(
+                previous, installed, artifacts, builder / "staging_dir/host/bin/apk", pins
             )
+        except Exception as exc:
+            failure = {"passed": False, "stage": stage, "error": validation_error(stage, exc)}
+            try:
+                (dest / "validation.json").write_text(json.dumps(failure) + "\n")
+            except OSError:
+                exc.add_note("Could not save the validation failure report.")
             raise
         record = {
             "schema_version": 2,
@@ -116,13 +165,6 @@ def build(device: str, channel: Channel, baseline: Path) -> None:
         summary = json.dumps(record, indent=2, sort_keys=True)
         print(summary)
         (dest / "build.json").write_text(summary + "\n")
-        changes = compare(
-            previous,
-            installed,
-            artifacts,
-            builder / "staging_dir/host/bin/apk",
-            pins,
-        )
         validation = {
             "passed": True,
             "verified": [
