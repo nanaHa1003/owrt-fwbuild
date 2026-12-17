@@ -28,6 +28,6 @@ firmware:
 features: {features}
 artifacts:
   - type: sysupgrade
-    pattern: "*-sysupgrade.bin"
+    pattern: "*-squashfs-sysupgrade.bin"
 """)
     return tmp_path

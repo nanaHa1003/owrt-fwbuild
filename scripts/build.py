@@ -60,13 +60,14 @@ def build(device: str, channel: Channel, baseline: Path) -> None:
                 "image",
                 f"PROFILE={inputs['profile']}",
                 f"PACKAGES={' '.join(inputs['packages'])}",
-                f"ROOTFS_FILESYSTEM={inputs['firmware']['filesystem']}",
                 f"FILES={files}",
                 f"BIN_DIR={output}",
             ],
             cwd=builder,
             check=True,
         )
+        generated = sorted(file.name for file in output.iterdir() if file.is_file())
+        print(json.dumps({"generated_files": generated}), flush=True)
         dest.mkdir(parents=True)
         artifacts = collect(output, dest, inputs, metadata)
         record = {
@@ -74,6 +75,8 @@ def build(device: str, channel: Channel, baseline: Path) -> None:
             "device": device,
             "target": inputs["target"],
             "profile": inputs["profile"],
+            "filesystem": inputs["firmware"]["filesystem"],
+            "generated_files": generated,
             "provisional": inputs["provisional"],
             "build_enabled": inputs["build_enabled"],
             "migration": os.environ["MIGRATION"] == "true",

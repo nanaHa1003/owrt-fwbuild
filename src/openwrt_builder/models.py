@@ -1,6 +1,6 @@
-from typing import Annotated, Literal
+from typing import Annotated, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 ID_PATTERN = r"^[a-z0-9][a-z0-9_-]*$"
 Identifier = Annotated[str, Field(pattern=ID_PATTERN)]
@@ -50,3 +50,12 @@ class Device(Layer):
     firmware: Firmware
     features: list[Identifier] = Field(default_factory=list)
     artifacts: list[Artifact] = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def validate_patterns(self) -> Self:
+        for artifact in self.artifacts:
+            if artifact.type == "sysupgrade":
+                prefix = f"*-{self.firmware.filesystem}-sysupgrade."
+                if artifact.pattern not in {prefix + ext for ext in ("bin", "itb", "img.gz")}:
+                    raise ValueError("Sysupgrade pattern must match the configured filesystem")
+        return self

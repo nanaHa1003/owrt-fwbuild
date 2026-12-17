@@ -114,7 +114,10 @@ Both [Rockchip profiles](https://github.com/openwrt/openwrt/blob/v25.12.6/target
 use RK3328. A running image can report its own device tree, so confirm
 the printed board revision as well.
 
-Keep ambiguous devices disabled. Give incompatible variants separate IDs.
+All four profiles are enabled for provisional candidate checks. The maintainer
+identified ROCK Pi E v1.2.1 and confirmed 256 MB flash for both TR3000 units.
+Build one TR3000 candidate. Defer board and partition checks to deployment.
+Give incompatible variants separate IDs.
 Once confirmed, update the profile, filesystem and artifact pattern together,
 enable the device in its YAML file, and run validation and planning before
 opening a PR. Review the candidate and the runner's ImageBuilder profile
@@ -129,7 +132,7 @@ job for each selected device. Use **Actions → Firmware candidates → Run work
 with `bpi-r4-pro-4e` for a manual snapshot or `gl-mt6000` for stable. Keep
 `channel` set to `configured` unless testing an override. The build record
 keeps both channels. Set `build_enabled: false` to validate a profile without
-building it, as for the TR3000 and Rock Pi E. The default is true.
+building it, for example while investigating a new board. The default is true.
 `provisional` records hardware uncertainty independently of build selection.
 
 Each Linux job checks the official usign signature on `sha256sums` against
@@ -165,6 +168,11 @@ does not verify boot, retained settings or network access. Keep a tested
 recovery path before changing storage. The R4 Pro 4E SD card image is for
 recovery. Changing between eMMC and microSD requires manual intervention.
 Do not assume automatic rollback.
+
+Rockchip 25.12.6 enables both ext4 and SquashFS. The ImageBuilder Makefile
+does not consume `ROOTFS_FILESYSTEM`. The runner logs generated names and
+collects the exact profile and filesystem match from `profiles.json`, checking
+its size and hash. Change the artifact pattern together with the filesystem.
 
 For 25.12.6 only, the build applies the
 [upstream APK tag parsing fix](https://github.com/openwrt/openwrt/commit/2781973f34246c3ec4a06977e5f974c200c397b4)
