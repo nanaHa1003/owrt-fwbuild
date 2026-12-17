@@ -4,7 +4,7 @@ from tempfile import TemporaryDirectory
 
 from ruamel.yaml import YAML
 
-from .config import Configuration, resolve
+from .config import Configuration, eligible, resolve
 from .models import Channel
 from .upstream import download, target_index
 
@@ -110,6 +110,10 @@ def plan(
     stable_targets: Path | None = None,
     verify_update: bool = False,
     event: str = "local",
+    main: bool = False,
+    enabled: bool = False,
+    publish: bool = False,
+    full_stable: bool = False,
     base: Path | None = None,
     device: str | None = None,
     channel: Channel | None = None,
@@ -119,6 +123,18 @@ def plan(
         raise ValueError(f"Unknown device: {device}")
     if channel and not device:
         raise ValueError("A channel override requires --device")
+    stable = eligible(current, "stable")
+    if full_stable and (base or device or channel):
+        raise ValueError("Full stable selection cannot include a device or override")
+    if publish:
+        if event != "workflow_dispatch" or not main or not enabled or channel:
+            raise ValueError(
+                "Publishing requires main, configured channel and RELEASES_ENABLED=true"
+            )
+        if not full_stable and device not in eligible(current, "snapshot"):
+            raise ValueError(
+                "Partial stable, disabled and provisional publication is forbidden"
+            )
     previous = resolve(base, legacy=True) if base and not device else None
     scope = change_scope(root, base) if previous else "none"
     if verify_update and (not previous or stable_targets):
@@ -155,7 +171,13 @@ def plan(
                 reasons[key] = "not_requested"
                 continue
             reason = "manual"
+        elif full_stable:
+            if key not in stable:
+                reasons[key] = "outside_stable_set"
+                continue
+            reason = "full_stable"
         elif key in candidates:
+            reminders.append(key)
             reason = "new_stable_support"
         elif previous is None:
             reason = "initial"
@@ -192,14 +214,63 @@ def plan(
     if previous:
         for key in sorted(previous.devices.keys() - current.devices.keys()):
             reasons[key] = "removed"
+    incremental = [row["device"] for row in include if not full_stable]
+    trigger = "no_eligible_image_change"
+    members = []
+    if publish:
+        members = stable if full_stable else [device]
+        trigger = "manual" if members else "empty_stable_set"
+    elif event != "push" or not main or not enabled or not previous:
+        trigger = "candidate_only"
+    elif any(key in incremental and reasons[key] != "validation_changed" for key in stable):
+        trigger = "stable_image_changed"
+        members = stable
+    for key in members:
+        if key not in {row["device"] for row in include}:
+            reasons[key] = "full_stable_rebuild"
+            include.append(
+                {
+                    "device": key,
+                    "channel": "stable",
+                    "provisional": False,
+                    "migration": False,
+                    "version": version,
+                    "release_eligible": True,
+                }
+            )
+    include.sort(key=lambda row: row["device"])
+    exclusions = {}
+    for key, item in current.devices.items():
+        if key in members:
+            continue
+        if not item["build_enabled"]:
+            exclusions[key] = "disabled"
+        elif key in candidates:
+            exclusions[key] = "migration"
+        elif item["provisional"]:
+            exclusions[key] = "provisional"
+        elif channel:
+            exclusions[key] = "channel_override"
+        elif item["firmware"]["channel"] == "snapshot":
+            exclusions[key] = "manual_snapshot_only"
+        else:
+            exclusions[key] = trigger
     builders = {}
     for row in include:
+        row["publish"] = row["device"] in members
         target = current.devices[row["device"]]["target"]
         key = f"{row['version'] or 'snapshot'}-{target.replace('/', '-')}"
         row["builder"] = key
         row["target"] = target
         builders[key] = {"builder": key, "channel": row["channel"], "target": target}
     return {
+        "release": {
+            "trigger": trigger,
+            "members": members,
+            "eligible_stable": stable,
+            "excluded": exclusions,
+            "incremental": incremental,
+        },
         "builders": {"include": list(builders.values())},
         "matrix": {"include": include},
         "reasons": reasons,

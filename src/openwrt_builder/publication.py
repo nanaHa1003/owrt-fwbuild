@@ -1,12 +1,15 @@
-"""Verify a single workflow artifact before reserving a new release tag."""
+"""Verify a complete set of workflow artifacts before reserving a new release tag."""
 
 import hashlib
 import json
 import re
+import shutil
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
-from .config import resolve
+from .config import eligible, resolve
 from .releases import gh, list_pages, next_tag
+from .upstream import digest
 
 
 def validate_bundle(directory: Path) -> tuple[dict, dict[str, str]]:
@@ -57,6 +60,10 @@ def validate_bundle(directory: Path) -> tuple[dict, dict[str, str]]:
 def check_contract(record: dict, trusted: dict) -> None:
     if record["filesystem"] != trusted["firmware"]["filesystem"]:
         raise ValueError("Wrong filesystem")
+    version = record["version"] + "-" if record["channel"] == "stable" else ""
+    target = trusted["target"].replace("/", "-")
+    if record["image_prefix"] != f"openwrt-{version}{target}-{trusted['profile']}":
+        raise ValueError("Wrong image prefix")
     rules = {a["type"]: a for a in trusted["artifacts"]}
     actual = {a["type"]: a for a in record["artifacts"]}
     if actual.keys() - rules.keys() or len(actual) != len(record["artifacts"]):
@@ -88,6 +95,9 @@ def authorize(record: dict, device: str, env: dict) -> None:
         or record.get("build_enabled") is not True
         or record.get("migration") is not False
         or record.get("override") is not False
+        or (record["channel"] == "snapshot" and record.get("version") != "SNAPSHOT")
+        or not re.fullmatch("r[0-9]+-[a-f0-9]+", record.get("revision", ""))
+        or not re.fullmatch("[0-9a-f]{64}", record.get("imagebuilder_sha256", ""))
         or env.get("FIRMWARE_CHECKS") != "success"
         or (
             record["channel"] == "stable"
@@ -112,20 +122,98 @@ def authorize(record: dict, device: str, env: dict) -> None:
         raise ValueError("Publication denied for this event, channel or build identity")
 
 
-def publish(directory: Path, device: str, env: dict, *, apply: bool = False) -> dict:
-    record, hashes = validate_bundle(directory)
-    if record["device"] != device:
-        raise ValueError("Candidate belongs to a different device")
-    if apply:
-        authorize(record, device, env)
-    check_contract(record, resolve(Path.cwd()).devices[device])
+def stage(
+    bundles: list[Path], directory: Path, env: dict, *, apply: bool, preview: str | None = None
+) -> dict:
+    config = resolve(Path.cwd())
+    if preview:
+        if apply:
+            raise ValueError("A candidate preview cannot publish")
+        expected = [preview]
+    elif (
+        env.get("GITHUB_EVENT_NAME") == "workflow_dispatch" and env.get("FULL_STABLE") != "true"
+    ):
+        device = env.get("REQUEST")
+        if device not in eligible(config, "snapshot"):
+            raise ValueError(
+                "Publication denied for a partial stable or ineligible snapshot request"
+            )
+        expected = [device]
+    else:
+        expected = eligible(config, "stable")
+    if not expected and not bundles:
+        return {"skipped": "empty stable set"}
+    if len(expected) != len(bundles):
+        raise ValueError("Missing or unexpected release members")
+    devices = {}
+    revisions = set()
+    builders = {}
+    for bundle in sorted(bundles):
+        if not bundle.is_dir() or bundle.is_symlink():
+            raise ValueError("Invalid bundle directory")
+        record, hashes = validate_bundle(bundle)
+        device = record["device"]
+        if device not in expected or device in devices:
+            raise ValueError("Duplicate or unexpected release member")
+        if not preview:
+            authorize(record, device, env)
+            revisions.add(record["revision"])
+            checksum = record["imagebuilder_sha256"]
+            if (
+                len(revisions) > 1
+                or builders.setdefault(record["target"], checksum) != checksum
+            ):
+                raise ValueError("Inconsistent upstream revisions or builders")
+        check_contract(record, config.devices[device])
+        metadata = {}
+        images = {image["filename"] for image in record["artifacts"]}
+        for name, checksum in hashes.items():
+            if name == "sha256sums":
+                continue
+            final = name if name in images else f"{device}-{name}"
+            path = directory / final
+            if path.exists():
+                raise ValueError(f"Asset name collision: {final}")
+            shutil.copyfile(bundle / name, path)
+            if digest(path) != checksum:
+                raise ValueError("Staged asset changed")
+            if name not in images:
+                metadata[final] = {"sha256": checksum, "size": path.stat().st_size}
+        devices[device] = {
+            key: record[key]
+            for key in ("profile", "revision", "target", "filesystem", "artifacts")
+        }
+        devices[device]["metadata"] = metadata
     tags = {t["name"] for t in list_pages("tags")}
     tags.update(r["tag_name"] for r in list_pages("releases"))
     tag = next_tag(record, tags)
-    result = {"tag": tag, "dry_run": not apply, "files": hashes}
-    if not apply:
-        return result
+    index = {
+        "schema_version": 1,
+        "tag": tag,
+        "devices": devices,
+        **{
+            key: record[key]
+            for key in ("git_sha", "run_id", "run_attempt", "version", "channel")
+        },
+    }
+    (directory / "release.json").write_text(json.dumps(index, sort_keys=True, indent=2) + "\n")
+    hashes = {path.name: digest(path) for path in sorted(directory.iterdir())}
+    sums = directory / "sha256sums"
+    sums.write_text("".join(f"{value}  {name}\n" for name, value in hashes.items()))
+    hashes[sums.name] = digest(sums)
+    if apply:
+        upload(directory, hashes, tag, record)
+    return {"tag": tag, "dry_run": not apply, "files": hashes, "index": index}
 
+
+def publish(
+    bundles: list[Path], env: dict, *, apply: bool = False, preview: str | None = None
+) -> dict:
+    with TemporaryDirectory() as directory:
+        return stage(bundles, Path(directory), env, apply=apply, preview=preview)
+
+
+def upload(directory: Path, hashes: dict, tag: str, record: dict) -> None:
     repo = "repos/{owner}/{repo}"
     sha = record["git_sha"]
     if json.loads(gh("api", f"{repo}/git/ref/heads/main"))["object"]["sha"] != sha:
@@ -158,7 +246,9 @@ def publish(directory: Path, device: str, env: dict, *, apply: bool = False) -> 
     gh(*command, *(str(directory / name) for name in hashes))
     (draft,) = [r for r in list_pages("releases") if r["tag_name"] == tag and r["draft"]]
     remote = {asset["name"]: asset["digest"] for asset in draft["assets"]}
-    if remote != {name: f"sha256:{value}" for name, value in hashes.items()}:
+    if len(remote) != len(draft["assets"]) or remote != {
+        name: f"sha256:{value}" for name, value in hashes.items()
+    }:
         raise ValueError("Uploaded asset digest mismatch. Release left in draft.")
     gh(
         "api",
@@ -168,6 +258,5 @@ def publish(directory: Path, device: str, env: dict, *, apply: bool = False) -> 
         "-F",
         "draft=false",
         "-f",
-        "make_latest=false",
+        "make_latest=false" if record["channel"] == "snapshot" else "make_latest=true",
     )
-    return result

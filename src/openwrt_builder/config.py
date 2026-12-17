@@ -137,3 +137,13 @@ def resolve(root: Path, *, legacy: bool = False) -> Configuration:
         except ValueError as exc:
             raise ValueError(f"{key}: {exc}") from exc
     return Configuration(upstream, resolved)
+
+
+def eligible(config: Configuration, channel: Channel) -> list[str]:
+    return sorted(
+        key
+        for key, item in config.devices.items()
+        if item["build_enabled"]
+        and not item["provisional"]
+        and item["firmware"]["channel"] == channel
+    )

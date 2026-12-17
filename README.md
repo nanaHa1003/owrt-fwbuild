@@ -229,51 +229,56 @@ python scripts/publish.py ./candidate --device gl-mt6000
 python scripts/cleanup.py
 ```
 
-The preview checks the complete bundle and proposes a tag. Stable tags look
-like `gl-mt6000/v25.12.6-build.1`. Snapshot prereleases use tags such as
-`bpi-r4-pro-4e/snapshot-r39419-5e5b4b3dbe-build.1`. Numbers advance per
-device and upstream version or revision. Select downloads by device, channel
-and image type. A repository-wide latest release cannot identify the device.
+A device preview verifies a candidate and suggests a tag. It cannot publish.
+Stable tags such as `v25.12.6-build.1` advance per upstream version across
+all eligible devices. Snapshot prereleases retain the device namespace,
+for example `bpi-r4-pro-4e/snapshot-r39419-5e5b4b3dbe-build.1`, and never
+become Latest. Read `release.json` (schema version 1) to select a profile,
+revision and file by purpose. Metadata files such as `gl-mt6000-build.json`
+carry device prefixes. Check `sha256sums` against the final filenames.
 
-Each bundle contains the images listed in `build.json`, the installed
-`manifest.txt`, `validation.json`, `diff.json` and `sha256sums`. The first
-comparison reports a null baseline. Later jobs compare package versions
-using ImageBuilder's APK tool and report image sizes against the newest
-matching release published by `github-actions[bot]`. Baseline asset digests
-must match GitHub's metadata. Package feeds can change between builds even
-when the upstream version stays fixed.
+Each candidate contains the images listed in `build.json`, the installed
+`manifest.txt`, `validation.json`, `diff.json` and `sha256sums`. Baselines
+use the newest matching bot release including older device-specific stable
+tags. An absent device falls back to older entries. Corrupt metadata fails
+the build. Without a baseline the comparison reports null. Inspect package
+changes and image sizes because feeds can change between builds.
 
-### Enable publishing
+### Publication policy
 
-Review source distribution obligations, branch access and tag permissions
-before enabling releases. Anyone able to push to main can change what gets
-published. The workflow checks the branch name and current commit without
-requiring branch protection. Provisional images are candidate-only. The fixed `firmware-checks` job
-requires same-commit CI and successful required builds even with releases disabled.
+All current devices are provisional. Even with `RELEASES_ENABLED=true`,
+they produce candidates only. The fixed `firmware-checks` job requires CI
+and required builds on the same commit. Optional stable migration failures
+are reported separately. Pull requests never publish.
 
-In **Settings → Secrets and variables → Actions → Variables**, set the
-repository variable `RELEASES_ENABLED` to `true` to enable both paths below.
-Remove it to disable future publication.
+- A push to main with publication enabled and an eligible stable image
+  change rebuilds all enabled, non-provisional stable profiles. Affected
+  provisional devices still get incremental checks. Validation-only edits
+  cannot initiate a release. See `release` in the plan for the trigger,
+  incremental devices, expected members and exclusions.
+- In **Actions → Firmware candidates → Run workflow**, select main, leave
+  the device blank, choose `full_stable`, keep `channel` configured and
+  explicitly choose `publish` for a full release. An empty set writes nothing.
+  Alternatively request one configured snapshot explicitly for a prerelease.
+  A single stable device or override is always candidate-only.
+- To inspect a full set before upload, run `python scripts/publish.py DIR`
+  in a trusted workflow environment with one extracted bundle per subdirectory
+  and the same event and checks as publication. It defaults to dry run.
 
-- Pushes to main rebuild affected stable devices at the merged commit.
-  Pull requests and migration tests never publish.
-- Under **Actions → Firmware candidates → Run workflow**, choose main, a
-  device and the configured channel. Select `publish` explicitly. A channel
-  override is test-only. The optional reason becomes public build metadata.
-
-Only the publish job has write access. It verifies the same run and attempt,
-reserves a new tag, uploads verified files to a draft and checks the uploaded
-digests before publishing. A failed upload may leave a tag or draft. Inspect
-the failed run and draft before retrying. Rerun the entire workflow to create
-a fresh candidate. Existing tags are never moved or reused.
+Only the serialized publishing job has write access. It rechecks the
+configuration and main HEAD, requires one complete set from this run and
+attempt, reserves a fresh tag and verifies draft asset digests before making
+the release public. A failed upload may leave a tag or draft. Inspect the
+failure and rerun **all jobs** to refresh pins and rebuild every member.
+Earlier candidates and tags are never reused. Review source distribution
+obligations and access to main before promoting a device.
 
 ### Preview retention
 
-Run **Actions → Preview firmware retention** to list older releases for
-review. The policy keeps the newest five stable and three snapshot releases
-per device. This workflow only reads GitHub. It never removes releases or
-tags. Confirm private backups of deployed and recovery images before any
-future deletion.
+**Actions → Preview firmware retention** keeps the newest five aggregate
+stable releases and three snapshot prereleases per device in its preview.
+It preserves historical device-specific stable releases and performs no
+deletions.
 
 ## Image selection
 

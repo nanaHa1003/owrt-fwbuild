@@ -7,8 +7,12 @@ on:
     inputs:
       device:
         description: Configured device ID
-        required: true
+        required: false
         type: string
+      full_stable:
+        description: Build every eligible stable profile instead of a single device
+        type: boolean
+        default: false
       channel:
         description: Test channel
         type: choice
@@ -56,28 +60,28 @@ jobs:
       - name: Plan firmware candidates
         id: plan
         env:
+          FULL_STABLE: ${{ inputs.full_stable }}
           REQUEST: ${{ inputs.device }}
           PUBLISH: ${{ inputs.publish }}
           ENABLED: ${{ vars.RELEASES_ENABLED }}
           CHANNEL: ${{ inputs.channel }}
         run: |
           if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
-            if [[ "$PUBLISH" == true && ( "$CHANNEL" != configured || "$GITHUB_REF" != refs/heads/main || "$ENABLED" != true ) ]]; then
-              echo "::error::Publishing requires main, the configured channel and RELEASES_ENABLED=true."
+            if [[ "$FULL_STABLE" == true && -z "$REQUEST" ]]; then
+              python scripts/plan.py --full-stable --channel "$CHANNEL" > plan.json
+            elif [[ "$FULL_STABLE" != true && -n "$REQUEST" ]]; then
+              python scripts/plan.py --device "$REQUEST" --channel "$CHANNEL" > plan.json
+            else
+              echo "::error::Select either full stable or one device."
               exit 1
             fi
-            python scripts/plan.py --device "$REQUEST" --channel "$CHANNEL" > plan.json
           else
             python scripts/plan.py --base work/base --verify-update > plan.json
           fi
-          if [[ "$PUBLISH" == true ]] && ! jq -e 'any(.matrix.include[]; .release_eligible == true)' plan.json; then
-            echo "::error::Provisional devices and test builds cannot be published."
-            exit 1
-          fi
           cat plan.json
-          echo "releases=$(jq -c '[.matrix.include[] | select(.release_eligible == true) | .device]' plan.json)" >> "$GITHUB_OUTPUT"
+          echo "releases=$(jq -c '.release.members' plan.json)" >> "$GITHUB_OUTPUT"
           echo "builders=$(jq -c '.builders' plan.json)" >> "$GITHUB_OUTPUT"
-          echo "matrix=$(jq -c '.matrix | .include |= map({device,channel,migration,provisional,builder,target})' plan.json)" >> "$GITHUB_OUTPUT"
+          echo "matrix=$(jq -c '.matrix | .include |= map({device,channel,migration,provisional,builder,target,publish})' plan.json)" >> "$GITHUB_OUTPUT"
           echo "count=$(jq '.matrix.include | length' plan.json)" >> "$GITHUB_OUTPUT"
           {
             echo '### Firmware plan'
@@ -190,7 +194,7 @@ jobs:
         run: python scripts/publish.py "$BUNDLE" --device "$DEVICE"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: candidate-${{ matrix.device }}-${{ github.run_attempt }}
+          name: ${{ matrix.publish && 'release' || 'candidate' }}-${{ matrix.device }}-${{ github.run_attempt }}
           path: ${{ env.BUNDLE }}/
           if-no-files-found: error
           retention-days: ${{ github.event_name == 'pull_request' && 3 || 14 }}
@@ -238,15 +242,14 @@ jobs:
       vars.RELEASES_ENABLED == 'true' &&
       (github.event_name == 'push' ||
        (github.event_name == 'workflow_dispatch' && inputs.publish && inputs.channel == 'configured')) &&
-      needs.plan.outputs.releases != '[]'
+      needs.plan.outputs.releases != '' && needs.plan.outputs.releases != '[]'
     permissions:
       contents: write
     runs-on: ubuntu-24.04
     timeout-minutes: 10
-    strategy:
-      fail-fast: false
-      matrix:
-        device: ${{ fromJSON(needs.plan.outputs.releases) }}
+    concurrency:
+      group: firmware-publication
+      cancel-in-progress: false
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -257,15 +260,16 @@ jobs:
       - run: python -m pip install -e .
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: candidate-${{ matrix.device }}-${{ github.run_attempt }}
+          pattern: release-*-${{ github.run_attempt }}
           path: ${{ runner.temp }}/bundle
       - name: Publish verified files from this run
         env:
           GH_TOKEN: ${{ github.token }}
           PYTHONPATH: src
-          DEVICE: ${{ matrix.device }}
+          REQUEST: ${{ inputs.device }}
+          FULL_STABLE: ${{ inputs.full_stable }}
           FIRMWARE_CHECKS: ${{ needs.firmware-checks.result }}
           RELEASES_ENABLED: ${{ vars.RELEASES_ENABLED }}
           PUBLISH_REQUESTED: ${{ inputs.publish }}
           REQUESTED_CHANNEL: ${{ inputs.channel || 'configured' }}
-        run: python scripts/publish.py "$RUNNER_TEMP/bundle" --device "$DEVICE" --apply
+        run: python scripts/publish.py "$RUNNER_TEMP/bundle" --apply

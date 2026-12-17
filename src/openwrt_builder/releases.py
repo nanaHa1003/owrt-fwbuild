@@ -7,7 +7,7 @@ import subprocess
 from collections import Counter
 
 TAG = re.compile(
-    r"(?P<device>[a-z0-9][a-z0-9_-]*)/"
+    r"(?:(?P<device>[a-z0-9][a-z0-9_-]*)/)?"
     r"(?P<base>v[0-9]{2}\.[0-9]{2}\.[0-9]+|snapshot-r[0-9]+-[a-f0-9]+)"
     r"-build\.(?P<number>[1-9][0-9]*)"
 )
@@ -32,6 +32,8 @@ def history(releases: list[dict]) -> list[dict]:
         if not match or release["draft"] or release["author"]["login"] != "github-actions[bot]":
             continue
         channel = "stable" if match["base"].startswith("v") else "snapshot"
+        if channel == "snapshot" and not match["device"]:
+            continue
         if release["prerelease"] != (channel == "snapshot"):
             continue
         trusted.append(
@@ -52,6 +54,9 @@ def retention(releases: list[dict]) -> dict:
     report = {"dry_run": True, "preserve_tags": True, "keep": [], "review": []}
     for item in history(releases):
         key = item["device"], item["channel"]
+        if item["device"] and item["channel"] == "stable":
+            report["keep"].append(item["tag"])
+            continue
         seen[key] += 1
         group = "keep" if seen[key] <= KEEP[item["channel"]] else "review"
         report[group].append(item["tag"])
@@ -65,7 +70,7 @@ def tag_base(record: dict) -> str:
         base = "snapshot-" + record["revision"]
     else:
         raise ValueError("Unknown release channel")
-    prefix = f"{record['device']}/{base}"
+    prefix = base if record["channel"] == "stable" else f"{record['device']}/{base}"
     if not TAG.fullmatch(prefix + "-build.1"):
         raise ValueError("Invalid device or upstream version for release tag")
     return prefix
@@ -96,17 +101,37 @@ def read_asset(release: dict, name: str) -> bytes:
 
 def baseline(device: str, channel: str) -> dict | None:
     for item in history(list_pages("releases")):
-        if (item["device"], item["channel"]) != (device, channel):
+        if item["channel"] != channel or item["device"] not in (None, device):
             continue
-        record = json.loads(read_asset(item, "build.json"))
+        names = ["build.json", "manifest.txt"]
+        if item["device"] is None or any(a["name"] == "release.json" for a in item["assets"]):
+            index = json.loads(read_asset(item, "release.json"))
+            if index["tag"] != item["tag"] or index["schema_version"] != 1:
+                raise ValueError("Invalid release index")
+            if device not in index["devices"]:
+                continue
+            metadata = index["devices"][device]["metadata"]
+            names = [f"{device}-{name}" for name in names]
+            files = [read_asset(item, name) for name in names]
+            for name, data in zip(names, files, strict=True):
+                if hashlib.sha256(data).hexdigest() != metadata[name]["sha256"]:
+                    raise ValueError("Invalid indexed asset digest")
+        else:
+            files = [read_asset(item, name) for name in names]
+        record = json.loads(files[0])
+        prefix = tag_base(record)
+        if item["device"] and channel == "stable":
+            prefix = device + "/" + prefix
         if (
-            not item["tag"].startswith(tag_base(record) + "-build.")
+            not item["tag"].startswith(prefix + "-build.")
+            or record["device"] != device
+            or record["channel"] != channel
             or record["configured_channel"] != channel
         ):
             raise ValueError("Baseline metadata does not match release tag")
         return {
             "tag": item["tag"],
-            "manifest": read_asset(item, "manifest.txt").decode(),
+            "manifest": files[1].decode(),
             "artifacts": record["artifacts"],
         }
     return None

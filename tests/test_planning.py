@@ -154,3 +154,57 @@ def test_publish_step_only(root, base):
         path.parent.mkdir(parents=True)
         path.write_text(f"jobs:\n  publish:\n    name: {folder.name}")
     assert selected(plan(root, base=base)) == []
+
+
+@pytest.fixture
+def verified(root):
+    for path in (root / "config/devices").glob("*.yaml"):
+        with path.open("a") as stream:
+            stream.write("provisional: false\n")
+    return copytree(root / "config", root / "old/config").parent
+
+
+def test_aggregate_trigger(root, verified):
+    with (root / "config/devices/gl-mt6000.yaml").open("a") as stream:
+        stream.write("packages: [nano]\n")
+    args = dict(base=verified, enabled=True, main=True)
+    pr = plan(root, event="pull_request", **args)
+    assert selected(pr) == ["gl-mt6000"] and not pr["release"]["members"]
+    push = plan(root, event="push", **args)
+    assert selected(push) == push["release"]["members"] == STABLE
+    assert push["release"]["incremental"] == ["gl-mt6000"]
+    assert selected(plan(root, event="push", base=verified, main=True)) == ["gl-mt6000"]
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "README.md",
+        "scripts/cleanup.py",
+        "scripts/publish.py",
+        "tests/test_new.py",
+        "scripts/check.py",
+        ".github/workflows/build.yml",
+    ],
+)
+def test_no_administrative_release(root, verified, path):
+    file = root / path
+    file.parent.mkdir(parents=True, exist_ok=True)
+    file.write_text("change")
+    result = plan(root, event="push", base=verified, main=True, enabled=True)
+    assert not result["release"]["members"]
+    assert bool(selected(result)) == (
+        path in {"scripts/check.py", ".github/workflows/build.yml"}
+    )
+
+
+def test_manual_publication_policy(root, verified):
+    args = dict(event="workflow_dispatch", enabled=True, main=True)
+    assert selected(plan(root, device=STABLE[0], **args)) == STABLE[:1]
+    assert not plan(root, device=SNAPSHOT, **args)["release"]["members"]
+    assert plan(root, device=SNAPSHOT, publish=True, **args)["release"]["members"] == [SNAPSHOT]
+    assert plan(root, full_stable=True, publish=True, **args)["release"]["members"] == STABLE
+    with pytest.raises(ValueError, match="Partial"):
+        plan(root, device=STABLE[0], publish=True, **args)
+    with pytest.raises(ValueError, match="configured"):
+        plan(root, device=SNAPSHOT, publish=True, channel="snapshot", **args)
