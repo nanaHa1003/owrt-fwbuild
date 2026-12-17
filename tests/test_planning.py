@@ -164,7 +164,11 @@ def verified(root):
     return copytree(root / "config", root / "old/config").parent
 
 
-def test_aggregate_trigger(root, verified):
+@pytest.mark.parametrize("with_ruff", [False, True])
+def test_aggregate_trigger(root, verified, with_ruff):
+    if with_ruff:
+        (verified / "pyproject.toml").write_text("tool.ruff.line-length=80")
+        (root / "pyproject.toml").write_text("tool.ruff.line-length=96")
     with (root / "config/devices/gl-mt6000.yaml").open("a") as stream:
         stream.write("packages: [nano]\n")
     args = dict(base=verified, enabled=True, main=True)
@@ -214,5 +218,57 @@ def test_display_name_change_does_not_publish(root, verified):
     path = root / "config/devices/gl-mt6000.yaml"
     path.write_text(path.read_text().replace("name: gl-mt6000", "name: Pilot"))
     result = plan(root, event="push", base=verified, main=True, enabled=True)
+    assert selected(result) == ["gl-mt6000"]
+    assert not result["release"]["members"]
+
+
+@pytest.mark.parametrize(
+    "before,after,scope",
+    [
+        (
+            'project.optional-dependencies.dev=["pytest>=9"]',
+            'project.optional-dependencies.dev=["pytest>=9.1"]',
+            "none",
+        ),
+        (
+            'project.optional-dependencies.dev=["ruff"]',
+            'project.optional-dependencies.dev=["ruff>=1"]',
+            "none",
+        ),
+        ("", "tool.ruff.line-length=80", "none"),
+        ("", "tool.pytest.ini_options.testpaths=[]", "none"),
+        ("", 'project.description="description"', "none"),
+        ("", "# formatting only", "none"),
+        ("", 'project.dependencies=["example"]', "image"),
+        ("", 'project.requires-python=">=3.16"', "image"),
+        ("", 'build-system.requires=["setuptools"]', "image"),
+        ("", "tool.unknown.setting=true", "validation"),
+    ],
+)
+def test_project_inputs(root, verified, before, after, scope):
+    (verified / "pyproject.toml").write_text(before)
+    (root / "pyproject.toml").write_text(after)
+    result = plan(root, base=verified, main=True, enabled=True, event="push")
+    assert result["change_scope"] == scope
+    assert result["release"]["members"] == (STABLE if scope == "image" else [])
+    assert bool(result["builders"]["include"]) == (scope != "none")
+
+
+def test_project_parse_failure(root, verified):
+    (root / "pyproject.toml").write_text("[bad")
+    with pytest.raises(ValueError, match="Invalid TOML.*pyproject"):
+        plan(root, base=verified)
+
+
+@pytest.mark.parametrize("flag", ["promotion", "artifact"])
+def test_policy_only_changes(root, verified, flag):
+    name = "config/devices/gl-mt6000.yaml"
+    if flag == "promotion":
+        path = verified / name
+        path.write_text(path.read_text().replace("provisional: false", "provisional: true"))
+    else:
+        path = root / name
+        path.write_text(path.read_text().replace("sysupgrade.bin", "sysupgrade.itb"))
+    result = plan(root, base=verified, main=True, enabled=True, event="push")
     assert selected(result) == ["gl-mt6000"]
     assert not result["release"]["members"]

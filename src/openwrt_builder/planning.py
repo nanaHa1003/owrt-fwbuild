@@ -1,4 +1,5 @@
 import json
+import tomllib
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -9,14 +10,57 @@ from .models import Channel
 from .upstream import download, target_index
 
 
-def change_scope(root: Path, base: Path) -> str:
+def project_scope(root: Path, base: Path) -> str:
+    def read(checkout: Path):
+        path = checkout / "pyproject.toml"
+        if not path.exists():
+            return None, {}
+        try:
+            with path.open("rb") as stream:
+                data = tomllib.load(stream)
+        except (tomllib.TOMLDecodeError, UnicodeError) as exc:
+            raise ValueError(f"Invalid TOML in {path}: {exc}") from exc
+        project = data.pop("project", {})
+        runtime = (
+            data.pop("build-system", None),
+            project.pop("dependencies", None),
+            project.pop("requires-python", None),
+        )
+        for key in (
+            "description",
+            "readme",
+            "authors",
+            "maintainers",
+            "keywords",
+            "classifiers",
+            "urls",
+        ):
+            project.pop(key, None)
+        optional = project.pop("optional-dependencies", {})
+        optional.pop("dev", None)
+        tools = data.pop("tool", {})
+        for key in ("ruff", "pytest"):
+            tools.pop(key, None)
+        return runtime, (data, project, optional, tools)
+
+    before, after = read(base), read(root)
+    if before[0] != after[0]:
+        return "image"
+    if before[1] != after[1]:
+        return "validation"
+    return "none"
+
+
+def change_scope(root: Path, base: Path, project: str) -> str:
     """Separate firmware production from validation and release administration."""
     workflow = Path(".github/workflows/build.yml")
-    paths = {workflow, Path("pyproject.toml")}
+    paths = {workflow}
     for checkout in (root, base):
         for directory in ("src", "scripts"):
             paths.update(p.relative_to(checkout) for p in (checkout / directory).rglob("*.py"))
-    scope = "none"
+    scope = project
+    if scope == "image":
+        return scope
     for path in sorted(paths):
         before, after = (
             p.read_bytes() if p.is_file() else None for p in (base / path, root / path)
@@ -41,7 +85,6 @@ def change_scope(root: Path, base: Path) -> str:
             "scripts/build.py",
             "src/openwrt_builder/upstream.py",
             "src/openwrt_builder/config.py",
-            "pyproject.toml",
         }:
             return "image"
         scope = "validation"
@@ -136,7 +179,8 @@ def plan(
                 "Partial stable, disabled and provisional publication is forbidden"
             )
     previous = resolve(base, legacy=True) if base and not device else None
-    scope = change_scope(root, base) if previous else "none"
+    project = project_scope(root, base) if previous else "none"
+    scope = change_scope(root, base, project) if previous else "none"
     if verify_update and (not previous or stable_targets):
         raise ValueError("--verify-update requires --base and official indexes")
     version = current.upstream.stable.version
@@ -290,4 +334,11 @@ def plan(
         "stable_support": support,
         "stable_update": updated,
         "change_scope": scope,
+        "pyproject": {
+            "image": "build or runtime inputs changed",
+            "validation": "unclassified project changes",
+            "none": "no firmware-relevant project changes",
+        }[project]
+        if previous
+        else "not compared",
     }

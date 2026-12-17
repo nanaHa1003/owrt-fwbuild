@@ -39,7 +39,11 @@ scripts accept `--root` for the current checkout. The planner compares
 resolved inputs including feature references, file hashes and modes.
 ImageBuilder code, configuration resolution and build dependencies affect
 all devices. Validation, uncertain Python changes and build workflow edits
-exercise candidates. Publishing, cleanup and test edits use fixture checks. Documentation alone leaves `matrix.include` empty.
+exercise candidates. The plan's `pyproject` field explains whether parsed
+TOML changes affect runtime dependencies, Python compatibility or build
+requirements. Development extras, Ruff, pytest and descriptive changes alone
+run CI without preparing builders. Unclassified changes trigger validation.
+Publishing, cleanup and test edits use fixture checks. Documentation alone leaves `matrix.include` empty.
 
 Use the JSON `matrix` for GitHub Actions, skipping downstream jobs when
 `include` is empty. Inspect `reasons` and `manual_snapshots` for exclusions.
