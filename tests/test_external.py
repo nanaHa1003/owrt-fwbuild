@@ -337,3 +337,43 @@ def test_release_token_is_scoped_to_initial_metadata_request(monkeypatch):
     redirect = HTTPRedirectHandler().redirect_request(first, None, 302, "", {}, asset)
     for request in [*requests[1:], redirect]:
         assert not request.has_header("Authorization")
+
+
+@pytest.mark.parametrize(("status", "token"), [(403, None), (429, "test-only")])
+def test_quota_diagnostics_exclude_credentials(root, catalog, monkeypatch, status, token):
+    from urllib.error import HTTPError
+
+    from openwrt_builder import external
+    from openwrt_builder.config import load
+    from openwrt_builder.models import External
+
+    pin = load(catalog / "upx.yaml", External).root
+    error = HTTPError(
+        "https://example.org",
+        status,
+        "denied",
+        {
+            "X-RateLimit-Remaining": "0",
+            "X-RateLimit-Reset": "12345",
+            "Retry-After": "90",
+            "X-RateLimit-Limit": "sensitive",
+            "Other": "sensitive",
+        },
+        None,
+    )
+
+    def reject(url, **kwargs):
+        assert kwargs["token"] == token
+        raise error
+
+    monkeypatch.setattr(external, "read", reject)
+    with pytest.raises(HTTPError) as caught:
+        external.verified_asset(pin, token=token)
+    assert caught.value is error
+    assert error.__notes__ == [
+        f"GitHub release metadata for {pin.repository} {pin.tag} "
+        + ("(authenticated)." if token else "(anonymous)."),
+        "X-RateLimit-Remaining: 0",
+        "X-RateLimit-Reset: 12345",
+        "Retry-After: 90",
+    ]

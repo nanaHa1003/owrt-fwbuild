@@ -9,6 +9,7 @@ import struct
 import tarfile
 import zlib
 from pathlib import Path, PurePosixPath
+from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 from .models import External, Theme, Tool
@@ -138,9 +139,25 @@ def resolve_asset(
     if not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", tag):
         raise ValueError("Expected a stable release tag")
     repo = provider.repository
-    release = json.loads(
-        read(f"https://api.github.com/repos/{repo}/releases/tags/{tag}", token=token)
-    )
+    try:
+        release = json.loads(
+            read(f"https://api.github.com/repos/{repo}/releases/tags/{tag}", token=token)
+        )
+    except HTTPError as exc:
+        if exc.code in (403, 429):
+            # Only report numeric quota headers, never request credentials or response bodies.
+            mode = "authenticated" if token else "anonymous"
+            exc.add_note(f"GitHub release metadata for {repo} {tag} ({mode}).")
+            for header in (
+                "X-RateLimit-Limit",
+                "X-RateLimit-Remaining",
+                "X-RateLimit-Reset",
+                "Retry-After",
+            ):
+                value = (exc.headers or {}).get(header, "")
+                if re.fullmatch(r"[0-9]{1,12}", value):
+                    exc.add_note(f"{header}: {value}")
+        raise
     if release["tag_name"] != tag or release["draft"] or release["prerelease"]:
         raise ValueError("Expected a published stable release")
     base = f"upx-{tag[1:]}-arm64_linux"
