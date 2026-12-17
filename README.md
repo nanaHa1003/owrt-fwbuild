@@ -114,8 +114,8 @@ Once confirmed, update the profile, filesystem and artifact pattern together,
 enable the device in its YAML file, and run validation and planning before
 opening a PR. Review the candidate and the runner's ImageBuilder profile
 check. With publishing enabled, merging an enabled stable profile can
-publish an image even when `provisional` is true. Confirm the intended
-release scope before merging.
+only publish once hardware eligibility has been reviewed and `provisional`
+is explicitly false.
 
 ## Hosted test candidates
 
@@ -235,7 +235,8 @@ when the upstream version stays fixed.
 Review source distribution obligations, branch access and tag permissions
 before enabling releases. Anyone able to push to main can change what gets
 published. The workflow checks the branch name and current commit without
-requiring branch protection. Provisional images are labeled as unverified.
+requiring branch protection. Provisional images are candidate-only. The fixed `firmware-checks` job
+requires same-commit CI and successful required builds even with releases disabled.
 
 In **Settings → Secrets and variables → Actions → Variables**, set the
 repository variable `RELEASES_ENABLED` to `true` to enable both paths below.

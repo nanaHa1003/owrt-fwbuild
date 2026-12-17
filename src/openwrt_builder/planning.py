@@ -75,6 +75,7 @@ def plan(
     *,
     stable_targets: Path | None = None,
     verify_update: bool = False,
+    event: str = "local",
     base: Path | None = None,
     device: str | None = None,
     channel: Channel | None = None,
@@ -145,6 +146,13 @@ def plan(
                 "migration": key in candidates,
                 "version": current.upstream.stable.version if selected == "stable" else None,
                 "provisional": inputs["provisional"],
+                "release_eligible": (
+                    not inputs["provisional"]
+                    and key not in candidates
+                    and not channel
+                    and event in {"push", "workflow_dispatch"}
+                    and selected == configured
+                ),
             }
         )
     if previous:

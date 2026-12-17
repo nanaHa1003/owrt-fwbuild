@@ -1,5 +1,6 @@
 import argparse
 import json
+import os
 from pathlib import Path
 
 from openwrt_builder.planning import plan
@@ -19,6 +20,7 @@ try:
     result = plan(
         args.root,
         base=args.base,
+        event=os.getenv("GITHUB_EVENT_NAME", "local"),
         verify_update=args.verify_update,
         stable_targets=args.stable_targets,
         device=args.device,

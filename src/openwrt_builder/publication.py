@@ -5,6 +5,7 @@ import json
 import re
 from pathlib import Path
 
+from .config import resolve
 from .releases import gh, list_pages, next_tag
 
 
@@ -53,6 +54,26 @@ def validate_bundle(directory: Path) -> tuple[dict, dict[str, str]]:
 
 def authorize(record: dict, device: str, env: dict) -> None:
     event = env.get("GITHUB_EVENT_NAME")
+    config = resolve(Path.cwd())
+    trusted = config.devices.get(device)
+    if (
+        not trusted
+        or trusted["provisional"]
+        or not trusted["build_enabled"]
+        or trusted["firmware"]["channel"] != record.get("channel")
+        or trusted["profile"] != record.get("profile")
+        or trusted["target"] != record.get("target")
+        or record.get("provisional") is not False
+        or record.get("build_enabled") is not True
+        or record.get("migration") is not False
+        or record.get("override") is not False
+        or env.get("FIRMWARE_CHECKS") != "success"
+        or (
+            record["channel"] == "stable"
+            and record.get("version") != config.upstream.stable.version
+        )
+    ):
+        raise ValueError("Publication denied by device policy or checks")
     if (
         env.get("RELEASES_ENABLED") != "true"
         or env.get("GITHUB_REF") != "refs/heads/main"
@@ -99,8 +120,6 @@ def publish(directory: Path, device: str, env: dict, *, apply: bool = False) -> 
         f"sha={sha}",
     )
     notes = f"OpenWrt {record['revision']} built from {sha}. Verify files with sha256sums."
-    if record["provisional"]:
-        notes += " Provisional hardware profile. Compatibility is unverified."
     command = [
         "release",
         "create",

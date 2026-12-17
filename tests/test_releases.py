@@ -1,6 +1,7 @@
 import hashlib
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from ruamel.yaml import YAML
@@ -12,6 +13,7 @@ DEVICE = "gl-mt6000"
 TAG = "gl-mt6000/v25.12.6-build.1"
 IMAGE = "openwrt-gl-mt6000-squashfs-sysupgrade.bin"
 ENV = {
+    "FIRMWARE_CHECKS": "success",
     "RELEASES_ENABLED": "true",
     "GITHUB_REF": "refs/heads/main",
     "GITHUB_SHA": "a" * 40,
@@ -27,7 +29,7 @@ def sha(data):
 
 
 @pytest.fixture
-def bundle(tmp_path):
+def bundle(tmp_path, monkeypatch):
     record = {
         "device": DEVICE,
         "version": "25.12.6",
@@ -39,11 +41,21 @@ def bundle(tmp_path):
         "git_sha": ENV["GITHUB_SHA"],
         "run_id": "123",
         "run_attempt": "1",
-        "provisional": True,
+        "provisional": False,
+        "build_enabled": True,
+        "migration": False,
+        "override": False,
+        "profile": "glinet_gl-mt6000",
+        "target": "mediatek/filogic",
         "artifacts": [
             {"type": "sysupgrade", "filename": IMAGE, "size": 3, "sha256": sha(b"abc")}
         ],
     }
+    config = SimpleNamespace(
+        devices={DEVICE: {**record, "firmware": {"channel": "stable"}}},
+        upstream=SimpleNamespace(stable=SimpleNamespace(version="25.12.6")),
+    )
+    monkeypatch.setattr(publication, "resolve", lambda _: config)
     (tmp_path / IMAGE).write_bytes(b"abc")
     (tmp_path / "build.json").write_text(json.dumps(record))
     (tmp_path / "validation.json").write_text('{"passed":true}')
@@ -115,6 +127,7 @@ def test_forbidden_publication(bundle, change, monkeypatch):
 
 def test_snapshot_requires_explicit_manual_publication(bundle):
     record, _ = publication.validate_bundle(bundle)
+    publication.resolve(bundle).devices[DEVICE]["firmware"]["channel"] = "snapshot"
     record.update(channel="snapshot", configured_channel="snapshot")
     with pytest.raises(ValueError):
         publication.authorize(record, DEVICE, ENV)
@@ -256,3 +269,26 @@ def test_reject_stale_main(bundle, monkeypatch):
     monkeypatch.setattr(publication, "gh", lambda *args: '{"object":{"sha":"new"}}')
     with pytest.raises(ValueError, match="advanced"):
         publication.publish(bundle, DEVICE, ENV, apply=True)
+
+
+def test_current_provisional_devices_cannot_publish(monkeypatch):
+    from openwrt_builder.planning import plan
+
+    result = plan(Path.cwd(), event="push")
+    assert result["matrix"]["include"]
+    assert all(
+        row["provisional"] and not row["release_eligible"]
+        for row in result["matrix"]["include"]
+    )
+    monkeypatch.setattr(publication, "gh", lambda *args: pytest.fail("Unexpected write"))
+    with pytest.raises(ValueError, match="denied"):
+        publication.authorize({"channel": "stable", "provisional": False}, DEVICE, ENV)
+
+
+@pytest.mark.parametrize("field", ["provisional", "build_enabled", "migration", "override"])
+def test_ineligible_or_missing_flags(bundle, field):
+    record, _ = publication.validate_bundle(bundle)
+    for value in [not record[field], None]:
+        record[field] = value
+        with pytest.raises(ValueError, match="denied"):
+            publication.authorize(record, DEVICE, ENV)
