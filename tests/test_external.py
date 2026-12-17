@@ -176,3 +176,88 @@ def test_apk_metadata():
     ):
         with pytest.raises(ValueError):
             inspect_theme(data)
+
+
+@pytest.mark.parametrize(
+    "issue",
+    [
+        "ok",
+        "ambiguous",
+        "missing",
+        "digest",
+        "wrong_tag",
+        "draft",
+        "prerelease",
+        "stale",
+        "filename",
+    ],
+)
+def test_release_evidence(monkeypatch, issue):
+    import hashlib
+    import json
+
+    from openwrt_builder import external as ex
+
+    data = apk_fixture()
+    digest = hashlib.sha256(data).hexdigest()
+    pin = ex.Theme(
+        kind="apk",
+        repository="jerrykuku/luci-theme-argon",
+        tag="v1.2.3",
+        version="1.2.3-r1",
+        asset="luci-theme-argon-1.2.3-r1.apk",
+        sha256="a" * 64 if issue == "stale" else digest,
+        architecture="noarch",
+        destination="packages",
+    )
+    asset = {"name": pin.asset, "digest": "sha256:" + digest, "size": len(data)}
+    release = {
+        "tag_name": pin.tag,
+        "draft": False,
+        "prerelease": False,
+        "assets": [
+            asset,
+            {"name": "luci-app-argon-config-1.2.3-r1.apk"},
+            {"name": "translations.ipk"},
+        ],
+    }
+    if issue == "ambiguous":
+        release["assets"].append(asset)
+    if issue == "missing":
+        del asset["digest"]
+    if issue == "digest":
+        asset["digest"] = "sha256:" + "b" * 64
+    if issue == "wrong_tag":
+        release["tag_name"] = "v1.0.0"
+    if issue in ("draft", "prerelease"):
+        release[issue] = True
+    if issue == "filename":
+        asset["name"] = "luci-theme-argon-0.1.0-r1.apk"
+    monkeypatch.setattr(
+        ex,
+        "read",
+        lambda url: json.dumps(release).encode() if "api.github.com" in url else data,
+    )
+    if issue == "ok":
+        assert ex.verified_asset(pin) == data
+    else:
+        with pytest.raises(ValueError):
+            ex.verified_asset(pin)
+
+
+@pytest.mark.parametrize("name", ["upx", "luci-theme-argon"])
+def test_renovate_matches(name):
+    import json
+    import re
+
+    rule = json.loads(Path("renovate.json").read_text())["customManagers"][1]
+    pattern = re.compile(rule["matchStrings"][0].replace("(?<", "(?P<"))
+    version = re.compile(rule["extractVersionTemplate"].replace("(?<", "(?P<"))
+    path = Path("config/external") / f"{name}.yaml"
+    from openwrt_builder.config import load
+    from openwrt_builder.models import External
+
+    pin = load(path, External).root
+    assert pattern.findall(path.read_text()) == [(pin.repository, pin.tag[1:])]
+    assert version.fullmatch(pin.tag)
+    assert not version.fullmatch(pin.tag + "-rc1")
