@@ -307,6 +307,9 @@ def upload(directory: Path, hashes: dict, tag: str, record: dict) -> None:
         name: f"sha256:{value}" for name, value in hashes.items()
     }:
         raise ValueError("Uploaded asset digest mismatch. Release left in draft.")
+    for ref in ("heads/main", f"tags/{tag}"):
+        if json.loads(gh("api", f"{repo}/git/ref/{ref}"))["object"]["sha"] != sha:
+            raise ValueError(f"Changed ref {ref}. Release left in draft.")
     gh(
         "api",
         "-X",

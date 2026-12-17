@@ -202,7 +202,7 @@ def test_default_preview_has_no_writes(bundle, monkeypatch):
     assert result["dry_run"] and result["tag"] == TAG
 
 
-@pytest.mark.parametrize("mismatch", [False, True])
+@pytest.mark.parametrize("mismatch", ["", "digest", "heads/main", "tags/" + TAG, "lookup"])
 def test_draft_verified_before_publication(bundle, monkeypatch, mismatch):
     commands = []
     drafts = []
@@ -215,19 +215,28 @@ def test_draft_verified_before_publication(bundle, monkeypatch, mismatch):
                 {"name": p.name, "digest": "sha256:" + sha(p.read_bytes())}
                 for p in map(Path, args[args.index("--notes") + 2 :])
             ]
-            if mismatch:
+            if mismatch == "digest":
                 draft["assets"].pop()
             drafts.append(draft)
+        elif drafts and len(args) == 2:
+            if mismatch == "lookup":
+                raise RuntimeError("Failed lookup")
+            if mismatch and args[1].endswith("/git/ref/" + mismatch):
+                return json.dumps({"object": {"sha": "b" * 40}})
         return json.dumps({"object": {"sha": ENV["GITHUB_SHA"]}})
 
     monkeypatch.setattr(publication, "gh", fake_gh)
     monkeypatch.setattr(publication, "list_pages", lambda resource: drafts)
     if mismatch:
-        with pytest.raises(ValueError, match="digest mismatch"):
+        with pytest.raises(
+            (ValueError, RuntimeError), match="digest mismatch|Changed ref|Failed lookup"
+        ):
             publication.publish([bundle], ENV, apply=True)
         assert all("PATCH" not in args for args in commands)
     else:
         publication.publish([bundle], ENV, apply=True)
+        assert commands[-3][1].endswith("/git/ref/heads/main")
+        assert commands[-2][1].endswith("/git/ref/tags/" + TAG)
         assert "draft=false" in commands[-1]
     assert "POST" in commands[1] and f"ref=refs/tags/{TAG}" in commands[1]
     assert "--draft" in commands[2] and "--verify-tag" in commands[2]

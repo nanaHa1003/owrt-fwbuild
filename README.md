@@ -294,7 +294,11 @@ requires a fresh full build. Never edit flags or checksums.
 Only the serialized publishing job has write access. It rechecks the
 configuration and main HEAD, requires one complete set from this run and
 attempt, reserves a fresh tag and verifies draft asset digests before making
-the release public. A failed upload may leave a tag or draft. Inspect the
+the release public. After asset verification it reads main HEAD and the
+reserved tag again. A failed lookup or changed target leaves the draft
+unpublished. GitHub processes these reads and the final publication request
+separately, so a ref can still move between them.
+A failed upload may leave a tag or draft. Inspect the
 failure and rerun **all jobs** to refresh pins and rebuild every member.
 Earlier candidates and tags are never reused. Review source distribution
 obligations and access to main before promoting a device.
