@@ -36,7 +36,7 @@ def test_absolute_target_alternative(tmp_path):
     link = tmp_path / "usr/bin/lsusb"
     link.symlink_to("/usr/libexec/lsusb-usbutils")
     target = tmp_path / "usr/libexec/lsusb-usbutils"
-    target.touch()
+    target.write_bytes(b"fixture")
     target.chmod(0o755)
     check_root(tmp_path, ["usbutils"])
     target.chmod(0o644)
@@ -98,3 +98,69 @@ def test_travelmate_global_setting(tmp_path, config, disabled):
     else:
         with pytest.raises(ValueError, match="Travelmate"):
             check_root(tmp_path, ["travelmate"])
+
+
+@pytest.mark.parametrize(
+    ("package", "command"),
+    [
+        ("netbird", "netbird"),
+        ("libimobiledevice-utils", "idevicepair"),
+        ("usbutils", "lsusb"),
+        ("openssh-sftp-server", "sftp-server"),
+    ],
+)
+@pytest.mark.parametrize(
+    "kind",
+    [
+        "regular",
+        "empty",
+        "non_executable",
+        "missing",
+        "directory",
+        "dangling",
+        "absolute",
+        "relative",
+        "chain",
+        "cycle",
+        "escape",
+        "parent_escape",
+    ],
+)
+def test_target_commands(tmp_path, package, command, kind):
+    root = tmp_path / "root"
+    (root / "etc/init.d").mkdir(parents=True)
+    (root / "etc/init.d/netbird").touch()
+    (root / "usr").mkdir()
+    (root / "usr/libexec").mkdir()
+    if kind == "parent_escape":
+        (root / "usr/bin").symlink_to("../..")
+    else:
+        (root / "usr/bin").mkdir()
+    path = root / "usr/bin" / command
+    target = root / "usr/libexec/utility"
+    if kind in ("regular", "empty", "non_executable"):
+        target = path
+    elif kind == "directory":
+        path.mkdir()
+    elif kind == "dangling":
+        path.symlink_to("missing")
+    elif kind == "absolute":
+        path.symlink_to("/usr/libexec/utility")
+    elif kind == "relative":
+        path.symlink_to("../libexec/utility")
+    elif kind == "chain":
+        path.symlink_to("alternative")
+        path.with_name("alternative").symlink_to("/usr/libexec/utility")
+    elif kind == "cycle":
+        path.symlink_to(command)
+    elif kind in ("escape", "parent_escape"):
+        target = tmp_path / command
+        if kind == "escape":
+            path.symlink_to("../../../" + command)
+    target.write_bytes(b"" if kind == "empty" else b"fixture")
+    target.chmod(0o644 if kind == "non_executable" else 0o755)
+    if kind in ("regular", "absolute", "relative", "chain"):
+        check_root(root, [package])
+    else:
+        with pytest.raises(ValueError, match=command):
+            check_root(root, [package])

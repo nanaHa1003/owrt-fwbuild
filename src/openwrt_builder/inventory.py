@@ -2,6 +2,7 @@
 
 import re
 import shlex
+import stat
 from pathlib import Path
 
 OPTIONAL = {
@@ -46,14 +47,41 @@ def check_capabilities(installed: dict[str, str], requests: list[str]) -> None:
 
 
 def executable(root: Path, path: Path) -> bool:
-    if path.is_symlink():
-        link = path.readlink()
-        path = root / link.relative_to("/") if link.is_absolute() else path.parent / link
-    return (
-        path.resolve().is_relative_to(root.resolve())
-        and path.is_file()
-        and bool(path.stat().st_mode & 0o111)
-    )
+    """Resolve each component inside the target, including absolute alternatives."""
+    pending = list(path.relative_to(root).parts)
+    current = root
+    links = 0
+    try:
+        while pending:
+            part = pending.pop(0)
+            if part == "..":
+                if current == root:
+                    return False
+                current = current.parent
+                continue
+            entry = current / part
+            info = entry.lstat()
+            if stat.S_ISLNK(info.st_mode):
+                links += 1
+                if links > 40:
+                    return False
+                link = entry.readlink()
+                if link.is_absolute():
+                    current = root
+                    link = link.relative_to(link.anchor)
+                pending[:0] = link.parts
+            elif stat.S_ISDIR(info.st_mode):
+                current = entry
+            else:
+                return (
+                    not pending
+                    and stat.S_ISREG(info.st_mode)
+                    and info.st_size > 0
+                    and bool(info.st_mode & 0o111)
+                )
+    except OSError:
+        return False
+    return False
 
 
 def check_travelmate(config: str) -> None:
@@ -81,7 +109,7 @@ def check_travelmate(config: str) -> None:
 
 
 def check_root(root: Path, requests: list[str]) -> dict:
-    if not (root / "etc/init.d").is_dir():
+    if root.is_symlink() or not (root / "etc/init.d").is_dir():
         raise ValueError("Missing prepared root filesystem")
     disabled = disabled_services(requests)
     for service in disabled:
