@@ -69,6 +69,7 @@ def collect(output: Path, dest: Path, inputs: dict, metadata: dict) -> list[dict
         artifacts.append(
             {
                 "type": rule["type"],
+                "purposes": rule["purposes"],
                 "filename": image.name,
                 "size": image.stat().st_size,
                 "sha256": digest(image),

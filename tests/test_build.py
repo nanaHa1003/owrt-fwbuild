@@ -41,7 +41,14 @@ def test_candidate_files(tmp_path):
     inputs = {
         "profile": "test",
         "packages": ["luci"],
-        "artifacts": [{"type": "sysupgrade", "pattern": "*-sysupgrade.bin", "required": True}],
+        "artifacts": [
+            {
+                "type": "sysupgrade",
+                "purposes": ["upgrade"],
+                "pattern": "*-sysupgrade.bin",
+                "required": True,
+            }
+        ],
     }
     metadata = {"image_prefix": "openwrt-test"}
     with pytest.raises(ValueError, match="manifest"):
@@ -127,6 +134,7 @@ def test_rockchip_filesystem(tmp_path, filesystem):
         "artifacts": [
             {
                 "type": "sysupgrade",
+                "purposes": ["upgrade"],
                 "pattern": f"*-{filesystem}-sysupgrade.img.gz",
                 "required": True,
             }
@@ -140,6 +148,7 @@ def test_rockchip_filesystem(tmp_path, filesystem):
         images.append(
             {
                 "type": "sysupgrade",
+                "purposes": ["upgrade"],
                 "name": path.name,
                 "filesystem": fs,
                 "sha256": upstream.digest(path),
@@ -180,3 +189,36 @@ def test_conflicting_pattern(root):
     path.write_text(path.read_text().replace("squashfs-sysupgrade", "ext4-sysupgrade"))
     with pytest.raises(ValueError, match="filesystem"):
         resolve(root)
+
+
+@pytest.mark.parametrize(
+    "uses", [[], ["upgrade", "upgrade"], ["install"], ["upgrade", "install"]]
+)
+def test_sysupgrade_purposes(uses):
+    from pathlib import Path
+
+    from openwrt_builder.config import resolve
+    from openwrt_builder.models import Device
+
+    inputs = resolve(Path.cwd()).devices["cudy-tr3000"]
+    inputs.pop("overlays")
+    inputs["artifacts"][0]["purposes"] = uses
+    with pytest.raises(ValueError):
+        Device.model_validate(inputs)
+
+
+def test_install_media_contracts():
+    from pathlib import Path
+
+    from openwrt_builder.config import resolve
+
+    devices = resolve(Path.cwd()).devices
+    assert len(devices["rock-pi-e"]["artifacts"]) == 1
+    assert devices["rock-pi-e"]["artifacts"][0]["purposes"] == [
+        "upgrade",
+        "install",
+        "recovery",
+    ]
+    assert devices["gl-mt6000"]["artifacts"][1]["type"] == "factory"
+    assert devices["cudy-tr3000"]["artifacts"][0]["purposes"] == ["upgrade"]
+    assert devices["bpi-r4-pro-4e"]["artifacts"][1]["purposes"] == ["install", "recovery"]

@@ -12,6 +12,8 @@ from .releases import gh, list_pages, next_tag
 def validate_bundle(directory: Path) -> tuple[dict, dict[str, str]]:
     record = json.loads((directory / "build.json").read_bytes())
     validation = json.loads((directory / "validation.json").read_bytes())
+    if record.get("schema_version") != 2:
+        raise ValueError("Expected version 2 build metadata")
     if validation.get("passed") is not True or not record["artifacts"]:
         raise ValueError("Missing successful validation")
     names = {"build.json", "manifest.txt", "diff.json", "validation.json"}
@@ -23,7 +25,7 @@ def validate_bundle(directory: Path) -> tuple[dict, dict[str, str]]:
             or not name.startswith(record["image_prefix"] + "-")
             or name in names
             or image["type"] in types
-            or image["type"] not in {"sysupgrade", "sdcard"}
+            or image["type"] not in {"sysupgrade", "sdcard", "factory"}
         ):
             raise ValueError("Unexpected artifact name or type")
         names.add(name)
@@ -50,6 +52,25 @@ def validate_bundle(directory: Path) -> tuple[dict, dict[str, str]]:
         ):
             raise ValueError(f"Build record mismatch for {name}")
     return record, hashes
+
+
+def check_contract(record: dict, trusted: dict) -> None:
+    if record["filesystem"] != trusted["firmware"]["filesystem"]:
+        raise ValueError("Wrong filesystem")
+    rules = {a["type"]: a for a in trusted["artifacts"]}
+    actual = {a["type"]: a for a in record["artifacts"]}
+    if actual.keys() - rules.keys() or len(actual) != len(record["artifacts"]):
+        raise ValueError("Unexpected release artifact")
+    for kind, rule in rules.items():
+        if kind not in actual and not rule["required"]:
+            continue
+        image = actual.get(kind)
+        if (
+            not image
+            or image.get("purposes") != rule["purposes"]
+            or image["filename"] != record["image_prefix"] + rule["pattern"][1:]
+        ):
+            raise ValueError(f"Missing or inconsistent {kind} artifact")
 
 
 def authorize(record: dict, device: str, env: dict) -> None:
@@ -97,6 +118,7 @@ def publish(directory: Path, device: str, env: dict, *, apply: bool = False) -> 
         raise ValueError("Candidate belongs to a different device")
     if apply:
         authorize(record, device, env)
+    check_contract(record, resolve(Path.cwd()).devices[device])
     tags = {t["name"] for t in list_pages("tags")}
     tags.update(r["tag_name"] for r in list_pages("releases"))
     tag = next_tag(record, tags)

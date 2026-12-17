@@ -9,24 +9,32 @@ from ruamel.yaml import YAML, YAMLError
 from .models import ID_PATTERN, Channel, Device, Layer, Model, Upstream
 
 
-def load[T: Model](path: Path, model: type[T]) -> T:
+def load[T: Model](path: Path, model: type[T], *, legacy: bool = False) -> T:
     yaml = YAML(typ="safe", pure=True)
     yaml.allow_duplicate_keys = False
     try:
         data = yaml.load(path.read_text(encoding="utf-8"))
         if yaml.version and tuple(yaml.version) != (1, 2):
             raise ValueError("Expected YAML 1.2")
+        if legacy and model is Device and isinstance(data, dict):
+            for rule in data.get("artifacts", []):
+                if isinstance(rule, dict):
+                    rule.setdefault(
+                        "purposes", ["recovery" if rule.get("type") == "sdcard" else "upgrade"]
+                    )
         return model.model_validate(data)
     except (YAMLError, ValueError) as exc:
         raise ValueError(f"{path}: {exc}") from exc
 
 
-def definitions[T: Layer](directory: Path, model: type[T]) -> dict[str, T]:
+def definitions[T: Layer](
+    directory: Path, model: type[T], *, legacy: bool = False
+) -> dict[str, T]:
     result = {}
     for path in sorted(directory.glob("*.yaml")):
         if not re.fullmatch(ID_PATTERN, path.stem):
             raise ValueError(f"Invalid identifier: {path.name}")
-        result[path.stem] = load(path, model)
+        result[path.stem] = load(path, model, legacy=legacy)
     return result
 
 
@@ -99,12 +107,12 @@ class Configuration:
         return {**configured, "firmware": {**configured["firmware"], "channel": channel}}
 
 
-def resolve(root: Path) -> Configuration:
+def resolve(root: Path, *, legacy: bool = False) -> Configuration:
     config = root / "config"
     upstream = load(config / "upstream.yaml", Upstream)
     common = load(config / "common.yaml", Layer)
     features = definitions(config / "features", Layer)
-    devices = definitions(config / "devices", Device)
+    devices = definitions(config / "devices", Device, legacy=legacy)
     if not devices:
         raise ValueError("Expected at least one device")
     merge_packages(common)

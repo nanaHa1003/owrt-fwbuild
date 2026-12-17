@@ -32,6 +32,8 @@ def sha(data):
 def bundle(tmp_path, monkeypatch):
     record = {
         "device": DEVICE,
+        "schema_version": 2,
+        "filesystem": "squashfs",
         "version": "25.12.6",
         "revision": "r33311-981c978eff",
         "image_prefix": "openwrt-gl-mt6000",
@@ -48,11 +50,30 @@ def bundle(tmp_path, monkeypatch):
         "profile": "glinet_gl-mt6000",
         "target": "mediatek/filogic",
         "artifacts": [
-            {"type": "sysupgrade", "filename": IMAGE, "size": 3, "sha256": sha(b"abc")}
+            {
+                "type": "sysupgrade",
+                "purposes": ["upgrade"],
+                "filename": IMAGE,
+                "size": 3,
+                "sha256": sha(b"abc"),
+            }
         ],
     }
     config = SimpleNamespace(
-        devices={DEVICE: {**record, "firmware": {"channel": "stable"}}},
+        devices={
+            DEVICE: {
+                **record,
+                "firmware": {"channel": "stable", "filesystem": "squashfs"},
+                "artifacts": [
+                    {
+                        "type": "sysupgrade",
+                        "pattern": "*-squashfs-sysupgrade.bin",
+                        "purposes": ["upgrade"],
+                        "required": True,
+                    }
+                ],
+            }
+        },
         upstream=SimpleNamespace(stable=SimpleNamespace(version="25.12.6")),
     )
     monkeypatch.setattr(publication, "resolve", lambda _: config)
@@ -192,6 +213,8 @@ def test_release_baseline(monkeypatch):
         "channel": "stable",
         "configured_channel": "stable",
         "device": DEVICE,
+        "schema_version": 2,
+        "filesystem": "squashfs",
         "version": "25.12.6",
         "artifacts": [],
     }
@@ -292,3 +315,29 @@ def test_ineligible_or_missing_flags(bundle, field):
         record[field] = value
         with pytest.raises(ValueError, match="denied"):
             publication.authorize(record, DEVICE, ENV)
+
+
+def test_factory_contract(bundle):
+    record, _ = publication.validate_bundle(bundle)
+    trusted = publication.resolve(bundle).devices[DEVICE]
+    trusted["artifacts"].append(
+        {
+            "type": "factory",
+            "required": True,
+            "purposes": ["install"],
+            "pattern": "*-squashfs-factory.bin",
+        }
+    )
+    with pytest.raises(ValueError, match="factory"):
+        publication.check_contract(record, trusted)
+    record["artifacts"].append(
+        {
+            "type": "factory",
+            "purposes": ["install"],
+            "filename": "openwrt-gl-mt6000-squashfs-factory.bin",
+        }
+    )
+    publication.check_contract(record, trusted)
+    record["artifacts"][1]["purposes"] = ["upgrade"]
+    with pytest.raises(ValueError, match="factory"):
+        publication.check_contract(record, trusted)

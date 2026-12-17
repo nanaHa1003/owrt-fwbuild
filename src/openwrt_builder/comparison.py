@@ -34,8 +34,14 @@ def compare(previous: dict | None, manifest: str, artifacts: list[dict], apk: Pa
         changes[category][name] = {"before": old[name], "after": new[name]}
     before = {item["type"]: item["size"] for item in previous["artifacts"]}
     after = {item["type"]: item["size"] for item in artifacts}
+    uses = {item["type"]: item.get("purposes", []) for item in artifacts}
     sizes = {
         kind: {"before": before.get(kind), "after": after.get(kind)}
         for kind in sorted(before.keys() | after.keys())
     }
-    return {"baseline": previous["tag"], "packages": changes, "image_bytes": sizes}
+    return {
+        "purposes": uses,
+        "baseline": previous["tag"],
+        "packages": changes,
+        "image_bytes": sizes,
+    }

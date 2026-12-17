@@ -9,4 +9,5 @@ firmware:
 features: [monitoring]
 artifacts:
   - type: sysupgrade
+    purposes: [upgrade, install, recovery]
     pattern: "*-squashfs-sysupgrade.img.gz"

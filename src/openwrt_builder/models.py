@@ -36,7 +36,8 @@ class Firmware(Model):
 
 
 class Artifact(Model):
-    type: Literal["sysupgrade", "sdcard"]
+    type: Literal["sysupgrade", "sdcard", "factory"]
+    purposes: list[Literal["upgrade", "install", "recovery"]] = Field(min_length=1)
     pattern: str = Field(pattern=r"^\*-[a-z0-9._-]+$")
     required: bool = True
 
@@ -53,8 +54,29 @@ class Device(Layer):
 
     @model_validator(mode="after")
     def validate_patterns(self) -> Self:
+        kinds = [a.type for a in self.artifacts]
+        if len(set(kinds)) != len(kinds) or not any(
+            a.type == "sysupgrade" and a.required for a in self.artifacts
+        ):
+            raise ValueError("Require one sysupgrade and unique artifact types")
         for artifact in self.artifacts:
+            uses = set(artifact.purposes)
+            if len(uses) != len(artifact.purposes):
+                raise ValueError("Duplicate artifact purpose")
+            if artifact.type == "sdcard":
+                if "upgrade" in uses or artifact.pattern != "*-sdcard.img.gz":
+                    raise ValueError("Invalid SD card purpose or filename")
+            if artifact.type == "factory":
+                if (
+                    uses != {"install"}
+                    or artifact.pattern != f"*-{self.firmware.filesystem}-factory.bin"
+                ):
+                    raise ValueError("Invalid factory purpose or filename")
             if artifact.type == "sysupgrade":
+                if "upgrade" not in uses or (
+                    len(uses) > 1 and not artifact.pattern.endswith(".img.gz")
+                ):
+                    raise ValueError("Invalid sysupgrade purpose")
                 prefix = f"*-{self.firmware.filesystem}-sysupgrade."
                 if artifact.pattern not in {prefix + ext for ext in ("bin", "itb", "img.gz")}:
                     raise ValueError("Sysupgrade pattern must match the configured filesystem")

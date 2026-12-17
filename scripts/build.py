@@ -71,7 +71,7 @@ def build(device: str, channel: Channel, baseline: Path) -> None:
         dest.mkdir(parents=True)
         artifacts = collect(output, dest, inputs, metadata)
         record = {
-            "schema_version": 1,
+            "schema_version": 2,
             "device": device,
             "target": inputs["target"],
             "profile": inputs["profile"],

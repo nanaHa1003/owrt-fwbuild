@@ -8,4 +8,5 @@ firmware:
   filesystem: squashfs
 artifacts:
   - type: sysupgrade
+    purposes: [upgrade]
     pattern: "*-squashfs-sysupgrade.bin"

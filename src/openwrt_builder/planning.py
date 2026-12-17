@@ -119,7 +119,7 @@ def plan(
         raise ValueError(f"Unknown device: {device}")
     if channel and not device:
         raise ValueError("A channel override requires --device")
-    previous = resolve(base) if base and not device else None
+    previous = resolve(base, legacy=True) if base and not device else None
     scope = change_scope(root, base) if previous else "none"
     if verify_update and (not previous or stable_targets):
         raise ValueError("--verify-update requires --base and official indexes")

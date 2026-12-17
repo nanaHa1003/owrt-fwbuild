@@ -8,4 +8,8 @@ firmware:
 features: [monitoring]
 artifacts:
   - type: sysupgrade
+    purposes: [upgrade]
     pattern: "*-squashfs-sysupgrade.bin"
+  - type: factory
+    purposes: [install]
+    pattern: "*-squashfs-factory.bin"

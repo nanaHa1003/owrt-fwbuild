@@ -274,3 +274,20 @@ review. The policy keeps the newest five stable and three snapshot releases
 per device. This workflow only reads GitHub. It never removes releases or
 tags. Confirm private backups of deployed and recovery images before any
 future deletion.
+
+## Image selection
+
+Build metadata version 2 records the filesystem, generated names and explicit
+artifact purposes. Each physical file is listed once. Version 1 releases
+remain comparison baselines, never publication inputs.
+
+| Profile | Upgrade | Installation and recovery |
+| --- | --- | --- |
+| GL-MT6000 | SquashFS sysupgrade BIN | Factory BIN for the OpenWrt U-Boot path only. Do not infer compatibility with the vendor web UI. |
+| TR3000 256 MB V1 | Matching layout sysupgrade BIN | Unconfirmed. No stock installer is offered. |
+| ROCK Pi E v1.2.1 | Selected SquashFS disk image | The same IMG.GZ also serves as installation and recovery media. |
+| R4 Pro 4E | One shared sysupgrade ITB | SD IMG.GZ for installation and recovery. Boot components are excluded from routine upgrades. |
+
+The [original MT6000 support commit](https://lists.infradead.org/pipermail/lede-commits/2023-December/019756.html)
+identifies the factory path. Confirm the installed bootloader independently.
+The factory artifact does not authorize changing boot components.
