@@ -47,6 +47,7 @@ def bundle(tmp_path, monkeypatch):
         "provisional": False,
         "build_enabled": True,
         "migration": False,
+        "release_member": True,
         "override": False,
         "profile": "glinet_gl-mt6000",
         "target": "mediatek/filogic",
@@ -309,7 +310,9 @@ def test_current_provisional_devices_cannot_publish(monkeypatch):
         publication.authorize({"channel": "stable", "provisional": False}, DEVICE, ENV)
 
 
-@pytest.mark.parametrize("field", ["provisional", "build_enabled", "migration", "override"])
+@pytest.mark.parametrize(
+    "field", ["provisional", "build_enabled", "migration", "override", "release_member"]
+)
 def test_ineligible_or_missing_flags(bundle, field):
     record, _ = publication.validate_bundle(bundle)
     for value in [not record[field], None]:
@@ -506,11 +509,24 @@ def test_fixed_gate(count, status, passed):
         CHECKS="success",
         PLAN="success",
         COUNT=count,
-        MATRIX=json.dumps({"include": [{}] if count == "1" else []}),
+        MATRIX=json.dumps(
+            {
+                "include": [{"device": "demo", "builder": "a", "publish": False}]
+                if count == "1"
+                else []
+            }
+        ),
+        MEMBERS="[]",
+        BUILDERS=json.dumps({"include": [{"builder": "a"}] if count == "1" else []}),
         CANDIDATE=status,
     )
     result = subprocess.run(["bash", "-c", gate["steps"][-1]["run"]], env=env)
     assert (result.returncode == 0) == passed
+    if passed:
+        for key in ("PLAN", "CHECKS", "MATRIX", "BUILDERS", "MEMBERS"):
+            assert subprocess.run(
+                ["bash", "-c", gate["steps"][-1]["run"]], env=env | {key: ""}
+            ).returncode
 
 
 def test_explicit_snapshot_prerelease(bundle, monkeypatch):

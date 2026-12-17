@@ -88,6 +88,7 @@ def build(device: str, channel: Channel, baseline: Path) -> None:
             "generated_files": generated,
             "provisional": inputs["provisional"],
             "build_enabled": inputs["build_enabled"],
+            "release_member": os.environ["RELEASE_MEMBER"] == "true",
             "migration": os.environ["MIGRATION"] == "true",
             "override": os.environ["REQUESTED_CHANNEL"] != "configured",
             "channel": channel,

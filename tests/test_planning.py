@@ -208,3 +208,11 @@ def test_manual_publication_policy(root, verified):
         plan(root, device=STABLE[0], publish=True, **args)
     with pytest.raises(ValueError, match="configured"):
         plan(root, device=SNAPSHOT, publish=True, channel="snapshot", **args)
+
+
+def test_display_name_change_does_not_publish(root, verified):
+    path = root / "config/devices/gl-mt6000.yaml"
+    path.write_text(path.read_text().replace("name: gl-mt6000", "name: Pilot"))
+    result = plan(root, event="push", base=verified, main=True, enabled=True)
+    assert selected(result) == ["gl-mt6000"]
+    assert not result["release"]["members"]

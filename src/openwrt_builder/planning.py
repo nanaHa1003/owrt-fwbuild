@@ -206,6 +206,7 @@ def plan(
                     not inputs["provisional"]
                     and key not in candidates
                     and not channel
+                    and main
                     and event in {"push", "workflow_dispatch"}
                     and selected == configured
                 ),
@@ -222,7 +223,18 @@ def plan(
         trigger = "manual" if members else "empty_stable_set"
     elif event != "push" or not main or not enabled or not previous:
         trigger = "candidate_only"
-    elif any(key in incremental and reasons[key] != "validation_changed" for key in stable):
+    elif any(
+        key in incremental
+        and (
+            scope == "image"
+            or updated
+            or any(
+                current.devices[key][field] != previous.devices.get(key, {}).get(field)
+                for field in ("target", "profile", "firmware", "packages", "overlays")
+            )
+        )
+        for key in stable
+    ):
         trigger = "stable_image_changed"
         members = stable
     for key in members:

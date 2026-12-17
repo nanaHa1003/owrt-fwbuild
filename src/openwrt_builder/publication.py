@@ -93,6 +93,7 @@ def authorize(record: dict, device: str, env: dict) -> None:
         or trusted["target"] != record.get("target")
         or record.get("provisional") is not False
         or record.get("build_enabled") is not True
+        or record.get("release_member") is not True
         or record.get("migration") is not False
         or record.get("override") is not False
         or (record["channel"] == "snapshot" and record.get("version") != "SNAPSHOT")
@@ -112,6 +113,9 @@ def authorize(record: dict, device: str, env: dict) -> None:
         or (event == "push" and record["channel"] != "stable")
         or (event == "workflow_dispatch" and env.get("PUBLISH_REQUESTED") != "true")
         or env.get("REQUESTED_CHANNEL") != "configured"
+        or not all(
+            env.get(key) for key in ("GITHUB_SHA", "GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT")
+        )
         or record["configured_channel"] != record["channel"]
         or record["device"] != device
         or record["trigger"] != event

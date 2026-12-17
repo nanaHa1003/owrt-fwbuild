@@ -184,6 +184,7 @@ jobs:
         run: python scripts/baseline.py --device "$DEVICE" --channel "$CHANNEL" > "$RUNNER_TEMP/baseline.json"
       - name: Build and verify candidate
         env:
+          RELEASE_MEMBER: ${{ matrix.publish }}
           MIGRATION: ${{ matrix.migration }}
           REQUESTED_CHANNEL: ${{ inputs.channel || 'configured' }}
           BUILD_REASON: ${{ inputs.reason }}
@@ -222,12 +223,21 @@ jobs:
           PLAN: ${{ needs.plan.result }}
           COUNT: ${{ needs.plan.outputs.count }}
           MATRIX: ${{ needs.plan.outputs.matrix }}
+          MEMBERS: ${{ needs.plan.outputs.releases }}
+          BUILDERS: ${{ needs.plan.outputs.builders }}
           CANDIDATE: ${{ needs.candidate.result }}
         run: |
           set -eu
-          [[ "$CHECKS" == success && "$PLAN" == success ]]
-          [[ "$COUNT" =~ ^[0-9]+$ ]]
-          jq -e --argjson count "$COUNT" '(.include | type == "array" and length == $count)' <<< "$MATRIX"
+          [[ "$CHECKS" == success && "$PLAN" == success ]] || exit 1
+          [[ "$COUNT" =~ ^[0-9]+$ ]] || exit 1
+          jq -en --argjson count "$COUNT" --argjson matrix "$MATRIX" --argjson members "$MEMBERS" --argjson builders "$BUILDERS" '
+            ($matrix.include | type == "array" and length == $count) and
+            ($builders.include | type == "array") and
+            ([$matrix.include[].builder] | unique) == ([$builders.include[].builder] | sort) and
+            ([$matrix.include[].device] | unique | length) == $count and
+            ([$matrix.include[] | select(.publish) | .device] == $members) and
+            all($matrix.include[]; (.publish | type == "boolean") and
+              (.publish == false or (.migration == false and .provisional == false)))'
           if [[ "$COUNT" == 0 ]]; then
             [[ "$CANDIDATE" == skipped ]]
           else
