@@ -3,6 +3,7 @@
 import json
 import subprocess
 from pathlib import Path
+from urllib.error import HTTPError
 
 import pytest
 from ruamel.yaml import YAML
@@ -14,6 +15,10 @@ from scripts import build
 @pytest.mark.parametrize(
     ("stage", "hook"),
     [
+        ("builder", "fetch"),
+        ("overlays", "stage_files"),
+        ("external_inputs", "stage_external"),
+        ("image", "run"),
         ("collection", "collect"),
         ("root_discovery", None),
         ("capabilities", "check_capabilities"),
@@ -63,12 +68,15 @@ def test_failure_diagnostics(root, monkeypatch, stage, hook):
         else ValueError("sensitive details")
     )
 
-    def fail(*args):
+    if stage == "external_inputs":
+        original = HTTPError("https://example.org", 403, "sensitive details", {}, None)
+
+    def fail(*args, **kwargs):
         raise original
 
     if hook:
-        monkeypatch.setattr(build, hook, fail)
-    with pytest.raises((ValueError, subprocess.CalledProcessError)) as caught:
+        monkeypatch.setattr(build.subprocess if hook == "run" else build, hook, fail)
+    with pytest.raises((ValueError, subprocess.CalledProcessError, HTTPError)) as caught:
         build.build(device, "stable", baseline)
     if hook:
         assert caught.value is original
@@ -76,6 +84,8 @@ def test_failure_diagnostics(root, monkeypatch, stage, hook):
     report = json.loads((dest / "validation.json").read_text())
     assert report["passed"] is False and report["stage"] == stage
     assert report["error"] and "sensitive" not in json.dumps(report)
+    if stage == "external_inputs":
+        assert "HTTP 403" in report["error"]
     assert not (dest / "sha256sums").exists()
     with pytest.raises(ValueError):
         publication.validate_bundle(dest)

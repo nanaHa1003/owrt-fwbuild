@@ -261,11 +261,12 @@ the build. Both manifests require unique `name - version` lines. The first
 build also validates the entire manifest before reporting a null baseline. Inspect package
 changes and image sizes because feeds can change between builds.
 
-If post-build validation fails, inspect the Actions artifact
+If builder preparation, image creation or validation fails, inspect the Actions artifact
 `diagnostics-<device>-<attempt>`. Its `validation.json` records the failed
 stage and a sanitized reason. The original error still fails the job.
 Incomplete files are not uploaded as candidates or release members.
-A failure before ImageBuilder produces output can occur before this report exists.
+Failures before the build script starts, including a failed preparation job,
+can occur before this report exists.
 
 ### Publication policy
 

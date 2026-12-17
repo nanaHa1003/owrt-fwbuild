@@ -7,6 +7,7 @@ import subprocess
 import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
+from urllib.error import HTTPError
 
 from openwrt_builder.comparison import compare
 from openwrt_builder.config import resolve
@@ -20,6 +21,10 @@ from openwrt_builder.validation import collect
 # Report only known descriptions. Tool output and exception messages may include
 # paths, configuration values or command arguments unsuitable for an artifact.
 VALIDATION_ERRORS = {
+    "builder": "Could not verify or prepare the selected ImageBuilder.",
+    "overlays": "Could not verify and stage overlay files.",
+    "external_inputs": "Could not resolve or verify external inputs.",
+    "image": "ImageBuilder failed to produce a candidate.",
     "collection": "Could not collect a valid manifest and required images.",
     "root_discovery": "Expected one prepared target filesystem.",
     "capabilities": "Installed packages failed capability checks.",
@@ -31,6 +36,8 @@ VALIDATION_ERRORS = {
 
 
 def validation_error(stage: str, exc: Exception) -> str:
+    if isinstance(exc, HTTPError):
+        return f"{VALIDATION_ERRORS[stage]} HTTP {exc.code:d}."
     if isinstance(exc, ValueError):
         for prefix in (
             "Invalid manifest entry",
@@ -82,35 +89,39 @@ def build(device: str, channel: Channel, baseline: Path) -> None:
     dest = Path("dist") / device / build_id
     with tempfile.TemporaryDirectory() as folder:
         work = Path(folder).resolve()
-        archive, metadata = fetch(Path("work").resolve(), config.upstream, inputs)
-        builder = extract_builder(archive, work / "builder")
-        apply_abi_fix(builder, metadata)
-        info = subprocess.check_output(["make", "info"], cwd=builder, text=True)
-        if inputs["profile"] + ":" not in info.splitlines():
-            raise ValueError("ImageBuilder did not list the configured profile")
-        if f'Current Revision: "{metadata["revision"]}"' not in info.splitlines():
-            raise ValueError("ImageBuilder revision mismatch")
-        files = work / "files"
-        stage_files(Path("overlays"), files, device, inputs)
-        pins = inputs["external_packages"]
-        extra = stage_external(pins, builder, files, metadata["architecture"])
-        output = work / "output"
-        subprocess.run(
-            [
-                "make",
-                "image",
-                f"PROFILE={inputs['profile']}",
-                f"PACKAGES={' '.join(inputs['packages'] + extra)}",
-                f"FILES={files}",
-                "DISABLED_SERVICES=" + " ".join(disabled_services(inputs["packages"])),
-                f"BIN_DIR={output}",
-            ],
-            cwd=builder,
-            check=True,
-        )
         dest.mkdir(parents=True)
-        stage = "collection"
+        stage = "builder"
         try:
+            archive, metadata = fetch(Path("work").resolve(), config.upstream, inputs)
+            builder = extract_builder(archive, work / "builder")
+            apply_abi_fix(builder, metadata)
+            info = subprocess.check_output(["make", "info"], cwd=builder, text=True)
+            if inputs["profile"] + ":" not in info.splitlines():
+                raise ValueError("ImageBuilder did not list the configured profile")
+            if f'Current Revision: "{metadata["revision"]}"' not in info.splitlines():
+                raise ValueError("ImageBuilder revision mismatch")
+            stage = "overlays"
+            files = work / "files"
+            stage_files(Path("overlays"), files, device, inputs)
+            pins = inputs["external_packages"]
+            stage = "external_inputs"
+            extra = stage_external(pins, builder, files, metadata["architecture"])
+            stage = "image"
+            output = work / "output"
+            subprocess.run(
+                [
+                    "make",
+                    "image",
+                    f"PROFILE={inputs['profile']}",
+                    f"PACKAGES={' '.join(inputs['packages'] + extra)}",
+                    f"FILES={files}",
+                    "DISABLED_SERVICES=" + " ".join(disabled_services(inputs["packages"])),
+                    f"BIN_DIR={output}",
+                ],
+                cwd=builder,
+                check=True,
+            )
+            stage = "collection"
             generated = sorted(file.name for file in output.iterdir() if file.is_file())
             print(json.dumps({"generated_files": generated}), flush=True)
             artifacts, installed = collect(output, dest, inputs, metadata)
