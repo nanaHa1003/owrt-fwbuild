@@ -303,3 +303,5 @@ base and WAN PHY, WAN SFP, CN13 and CN14 FIT references observed at
 Neither check establishes boot selection or hardware compatibility.
 
 See [ImageBuilder downloads](docs/imagebuilder.md) for sharing and measurement.
+
+See [R4 Pro boot media and WAN selection](docs/r4-pro-wan.md) for the open first-boot decision.
