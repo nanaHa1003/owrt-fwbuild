@@ -296,10 +296,11 @@ def test_reject_stale_main(bundle, monkeypatch):
         publication.publish([bundle], ENV, apply=True)
 
 
-def test_current_provisional_devices_cannot_publish(monkeypatch):
+def test_current_provisional_devices_cannot_publish(root, monkeypatch):
     from openwrt_builder.planning import plan
 
-    result = plan(Path.cwd(), event="push")
+    monkeypatch.chdir(root)
+    result = plan(root, event="push", main=True, enabled=True)
     assert result["matrix"]["include"]
     assert all(
         row["provisional"] and not row["release_eligible"]
@@ -483,9 +484,40 @@ def test_aggregate_round_trip(fleet, monkeypatch, interrupt):
         releases.baseline(DEVICE, "stable")
 
 
-def test_empty_release_set(monkeypatch):
+@pytest.mark.parametrize(
+    "members,disabled",
+    [
+        ([], []),
+        ([DEVICE], []),
+        ([DEVICE, "rock-pi-e"], ["cudy-tr3000"]),
+        (["cudy-tr3000", DEVICE, "rock-pi-e"], []),
+    ],
+)
+def test_push_membership(root, monkeypatch, members, disabled):
+    from shutil import copytree
+
+    from openwrt_builder.planning import plan
+
+    monkeypatch.chdir(root)
+    for key in members + disabled:
+        with (root / f"config/devices/{key}.yaml").open("a") as stream:
+            stream.write("provisional: false\n")
+            if key in disabled:
+                stream.write("build_enabled: false\n")
+    base = copytree(root / "config", root / "previous/config").parent
+    (root / "config/common.yaml").write_text("packages: [example]")
+    result = plan(root, base=base, event="push", main=True, enabled=True)
+    assert result["release"]["members"] == members
+    assert result["release"]["eligible_stable"] == members
+    for key in disabled:
+        assert result["release"]["excluded"][key] == "disabled"
     monkeypatch.setattr(publication, "gh", lambda *args: pytest.fail("Unexpected write"))
-    assert publication.publish([], ENV, apply=True) == {"skipped": "empty stable set"}
+    monkeypatch.setattr(publication, "list_pages", lambda *args: pytest.fail("Unexpected API"))
+    if members:
+        with pytest.raises(ValueError, match="Missing"):
+            publication.publish([], ENV, apply=True)
+    else:
+        assert publication.publish([], ENV, apply=True) == {"skipped": "empty stable set"}
 
 
 @pytest.mark.parametrize(
