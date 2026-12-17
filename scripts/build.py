@@ -121,6 +121,7 @@ def build(device: str, channel: Channel, baseline: Path) -> None:
             installed,
             artifacts,
             builder / "staging_dir/host/bin/apk",
+            pins,
         )
         validation = {
             "passed": True,
@@ -130,6 +131,8 @@ def build(device: str, channel: Channel, baseline: Path) -> None:
                 "profile",
                 "revision",
                 "package_changes",
+                "installed_capabilities",
+                *[f"external:{name}" for name in pins],
                 "required_artifacts",
                 *media,
             ],

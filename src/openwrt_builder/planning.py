@@ -77,6 +77,7 @@ def change_scope(root: Path, base: Path, project: str) -> str:
         if str(path) in {
             "scripts/publish.py",
             "scripts/cleanup.py",
+            "scripts/refresh_external.py",
             "src/openwrt_builder/publication.py",
             "src/openwrt_builder/releases.py",
         }:
@@ -85,6 +86,7 @@ def change_scope(root: Path, base: Path, project: str) -> str:
             "scripts/build.py",
             "src/openwrt_builder/upstream.py",
             "src/openwrt_builder/external.py",
+            "src/openwrt_builder/inventory.py",
             "src/openwrt_builder/config.py",
         }:
             return "image"

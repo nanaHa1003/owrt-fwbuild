@@ -42,3 +42,15 @@ def test_absolute_target_alternative(tmp_path):
     target.chmod(0o644)
     with pytest.raises(ValueError, match="lsusb"):
         check_root(tmp_path, ["usbutils"])
+
+
+def test_zram_keeps_upstream_startup(tmp_path):
+    (tmp_path / "etc/init.d").mkdir(parents=True)
+    (tmp_path / "etc/init.d/zram").touch()
+    (tmp_path / "etc/rc.d").mkdir()
+    with pytest.raises(ValueError, match="ZRAM"):
+        check_root(tmp_path, ["zram-swap"])
+    (tmp_path / "etc/rc.d/S15zram").symlink_to("../init.d/zram")
+    check_root(tmp_path, ["zram-swap"])
+    with pytest.raises(ValueError, match="kmod-zram"):
+        check_capabilities({}, ["zram-swap"])

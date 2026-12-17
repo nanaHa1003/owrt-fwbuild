@@ -294,3 +294,20 @@ def test_argon_default(tmp_path, upgrade):
     )
     assert ("set luci.main.mediaurlbase=/luci-static/argon" in result) == (not upgrade)
     assert ("set luci.themes.Argon=" in result) == upgrade
+
+
+def test_pin_diff_against_legacy_and_current_baselines(tmp_path):
+    from openwrt_builder.comparison import compare
+
+    previous = {"tag": "test", "manifest": "pkg - 1", "artifacts": []}
+    pins = {"tool": {"sha256": "a" * 64, "destination": "/usr/bin/tool"}}
+
+    def diff(new):
+        return compare(previous, "pkg - 1", [], tmp_path, new)["external_packages"]
+
+    assert diff(pins) == {"tool": {"before": None, "after": pins["tool"]}}
+    previous["external_packages"] = pins
+    assert diff(pins) == {}
+    assert diff({}) == {"tool": {"before": pins["tool"], "after": None}}
+    changed = pins["tool"] | {"sha256": "b" * 64}
+    assert diff({"tool": changed}) == {"tool": {"before": pins["tool"], "after": changed}}

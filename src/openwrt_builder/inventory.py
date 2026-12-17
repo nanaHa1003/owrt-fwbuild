@@ -64,6 +64,12 @@ def check_root(root: Path, requests: list[str]) -> dict:
             (root / "etc/rc.d").glob(f"S[0-9][0-9]{service}")
         ):
             raise ValueError(f"Missing or unexpectedly enabled service: {service}")
+    if "zram-swap" in requests and not any(
+        link.is_symlink() and link.resolve() == root / "etc/init.d/zram"
+        for link in (root / "etc/rc.d").glob("S[0-9][0-9]zram")
+        if link.is_file()
+    ):
+        raise ValueError("Missing ZRAM startup link")
     binaries = {
         "libimobiledevice-utils": "idevicepair",
         "usbutils": "lsusb",
