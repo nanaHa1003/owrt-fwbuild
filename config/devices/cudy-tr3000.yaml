@@ -2,10 +2,11 @@ name: Cudy TR3000 (256 MB)
 target: mediatek/filogic
 profile: cudy_tr3000-256mb-v1
 provisional: true
-build_enabled: false
+build_enabled: true
 firmware:
   channel: stable
   filesystem: squashfs
 artifacts:
   - type: sysupgrade
+    purposes: [upgrade]
     pattern: "*-squashfs-sysupgrade.bin"

@@ -7,8 +7,12 @@ on:
     inputs:
       device:
         description: Configured device ID
-        required: true
+        required: false
         type: string
+      full_stable:
+        description: Build every eligible stable profile instead of a single device
+        type: boolean
+        default: false
       channel:
         description: Test channel
         type: choice
@@ -28,11 +32,15 @@ permissions:
   contents: read
 
 jobs:
+  checks:
+    uses: ./.github/workflows/ci.yml
+
   plan:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     outputs:
       matrix: ${{ steps.plan.outputs.matrix }}
+      builders: ${{ steps.plan.outputs.builders }}
       count: ${{ steps.plan.outputs.count }}
       releases: ${{ steps.plan.outputs.releases }}
     steps:
@@ -52,23 +60,28 @@ jobs:
       - name: Plan firmware candidates
         id: plan
         env:
+          FULL_STABLE: ${{ inputs.full_stable }}
           REQUEST: ${{ inputs.device }}
           PUBLISH: ${{ inputs.publish }}
           ENABLED: ${{ vars.RELEASES_ENABLED }}
           CHANNEL: ${{ inputs.channel }}
         run: |
           if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
-            if [[ "$PUBLISH" == true && ( "$CHANNEL" != configured || "$GITHUB_REF" != refs/heads/main || "$ENABLED" != true ) ]]; then
-              echo "::error::Publishing requires main, the configured channel and RELEASES_ENABLED=true."
+            if [[ "$FULL_STABLE" == true && -z "$REQUEST" ]]; then
+              python scripts/plan.py --full-stable --channel "$CHANNEL" > plan.json
+            elif [[ "$FULL_STABLE" != true && -n "$REQUEST" ]]; then
+              python scripts/plan.py --device "$REQUEST" --channel "$CHANNEL" > plan.json
+            else
+              echo "::error::Select either full stable or one device."
               exit 1
             fi
-            python scripts/plan.py --device "$REQUEST" --channel "$CHANNEL" > plan.json
           else
             python scripts/plan.py --base work/base --verify-update > plan.json
           fi
           cat plan.json
-          echo "releases=$(jq -c '[.matrix.include[] | select(.migration == false) | .device]' plan.json)" >> "$GITHUB_OUTPUT"
-          echo "matrix=$(jq -c '.matrix | .include |= map({device,channel,migration})' plan.json)" >> "$GITHUB_OUTPUT"
+          echo "releases=$(jq -c '.release.members' plan.json)" >> "$GITHUB_OUTPUT"
+          echo "builders=$(jq -c '.builders' plan.json)" >> "$GITHUB_OUTPUT"
+          echo "matrix=$(jq -c '.matrix | .include |= map({device,channel,migration,provisional,builder,target,publish})' plan.json)" >> "$GITHUB_OUTPUT"
           echo "count=$(jq '.matrix.include | length' plan.json)" >> "$GITHUB_OUTPUT"
           {
             echo '### Firmware plan'
@@ -84,9 +97,50 @@ jobs:
           path: plan.json
           retention-days: 3
 
-  candidate:
+  prepare:
     needs: plan
     if: needs.plan.outputs.count != '0'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.builders) }}
+    env:
+      TARGET: ${{ matrix.target }}
+      CHANNEL: ${{ matrix.channel }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.15"
+      - run: python -m pip install -e .
+      - id: pin
+        run: python scripts/prepare.py --target "$TARGET" --channel "$CHANNEL" --mode pin >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: cache
+        continue-on-error: true
+        with:
+          key: ib-linux-x64-v1-${{ github.ref == 'refs/heads/main' && 'main' || github.ref }}-${{ matrix.builder }}-${{ steps.pin.outputs.digest }}
+          path: work/archive
+      - run: python scripts/prepare.py --target "$TARGET" --channel "$CHANNEL" --mode download
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: steps.cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        with:
+          key: ${{ steps.cache.outputs.cache-primary-key }}
+          path: work/archive
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pin-${{ matrix.builder }}-${{ github.run_attempt }}
+          path: work/pin/
+          if-no-files-found: error
+          retention-days: 3
+
+  candidate:
+    needs: [plan, prepare]
+    if: "!cancelled() && needs.plan.result == 'success' && needs.plan.outputs.count != '0'"
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     strategy:
@@ -106,16 +160,33 @@ jobs:
         with:
           python-version: "3.15"
       - run: python -m pip install -e .
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: pin-${{ matrix.builder }}-${{ github.run_attempt }}
+          path: work/pin
+      - id: pin
+        env:
+          TARGET: ${{ matrix.target }}
+        run: python scripts/prepare.py --target "$TARGET" --channel "$CHANNEL" --mode read >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: cache
+        continue-on-error: true
+        with:
+          key: ib-linux-x64-v1-${{ github.ref == 'refs/heads/main' && 'main' || github.ref }}-${{ matrix.builder }}-${{ steps.pin.outputs.digest }}
+          path: work/archive
       - name: Install ImageBuilder prerequisites
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential file gawk gettext libncurses-dev libssl-dev rsync unzip wget xxd xsltproc zlib1g-dev zstd
+          sudo apt-get install -y device-tree-compiler build-essential file gawk gettext libncurses-dev libssl-dev rsync unzip wget xxd xsltproc zlib1g-dev zstd
       - name: Resolve release baseline
         env:
           GH_TOKEN: ${{ github.token }}
         run: python scripts/baseline.py --device "$DEVICE" --channel "$CHANNEL" > "$RUNNER_TEMP/baseline.json"
       - name: Build and verify candidate
         env:
+          RELEASE_MEMBER: ${{ matrix.publish }}
+          MIGRATION: ${{ matrix.migration }}
+          REQUESTED_CHANNEL: ${{ inputs.channel || 'configured' }}
           BUILD_REASON: ${{ inputs.reason }}
         run: python scripts/build.py --device "$DEVICE" --channel "$CHANNEL" --baseline "$RUNNER_TEMP/baseline.json"
       - name: Verify release bundle and preview tag
@@ -124,30 +195,71 @@ jobs:
         run: python scripts/publish.py "$BUNDLE" --device "$DEVICE"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: candidate-${{ matrix.device }}-${{ github.run_attempt }}
+          name: ${{ matrix.publish && 'release' || 'candidate' }}-${{ matrix.device }}-${{ github.run_attempt }}
           path: ${{ env.BUNDLE }}/
           if-no-files-found: error
           retention-days: ${{ github.event_name == 'pull_request' && 3 || 14 }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: diagnostics-${{ matrix.device }}-${{ github.run_attempt }}
+          path: ${{ env.BUNDLE }}/validation.json
+          if-no-files-found: ignore
       - name: Report failed stable migration test
         if: failure() && matrix.migration
         run: echo '::warning::Stable migration candidate failed. Keep the configured snapshot.'
 
+  firmware-checks:
+    if: always()
+    needs: [checks, plan, candidate]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Reject cancelled workflows
+        if: cancelled()
+        run: exit 1
+      - name: Require completed checks and candidate results
+        env:
+          CHECKS: ${{ needs.checks.result }}
+          PLAN: ${{ needs.plan.result }}
+          COUNT: ${{ needs.plan.outputs.count }}
+          MATRIX: ${{ needs.plan.outputs.matrix }}
+          MEMBERS: ${{ needs.plan.outputs.releases }}
+          BUILDERS: ${{ needs.plan.outputs.builders }}
+          CANDIDATE: ${{ needs.candidate.result }}
+        run: |
+          set -eu
+          [[ "$CHECKS" == success && "$PLAN" == success ]] || exit 1
+          [[ "$COUNT" =~ ^[0-9]+$ ]] || exit 1
+          jq -en --argjson count "$COUNT" --argjson matrix "$MATRIX" --argjson members "$MEMBERS" --argjson builders "$BUILDERS" '
+            ($matrix.include | type == "array" and length == $count) and
+            ($builders.include | type == "array") and
+            ([$matrix.include[].builder] | unique) == ([$builders.include[].builder] | sort) and
+            ([$matrix.include[].device] | unique | length) == $count and
+            ([$matrix.include[] | select(.publish) | .device] == $members) and
+            all($matrix.include[]; (.publish | type == "boolean") and
+              (.publish == false or (.migration == false and .provisional == false)))'
+          if [[ "$COUNT" == 0 ]]; then
+            [[ "$CANDIDATE" == skipped ]]
+          else
+            [[ "$CANDIDATE" == success ]]
+          fi
+
   publish:
-    needs: [plan, candidate]
+    needs: [plan, firmware-checks]
     if: >-
+      needs.firmware-checks.result == 'success' &&
       github.ref == 'refs/heads/main' &&
       vars.RELEASES_ENABLED == 'true' &&
       (github.event_name == 'push' ||
        (github.event_name == 'workflow_dispatch' && inputs.publish && inputs.channel == 'configured')) &&
-      needs.plan.outputs.releases != '[]'
+      needs.plan.outputs.releases != '' && needs.plan.outputs.releases != '[]'
     permissions:
       contents: write
     runs-on: ubuntu-24.04
     timeout-minutes: 10
-    strategy:
-      fail-fast: false
-      matrix:
-        device: ${{ fromJSON(needs.plan.outputs.releases) }}
+    concurrency:
+      group: firmware-publication
+      cancel-in-progress: false
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -155,16 +267,19 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.15"
+      - run: python -m pip install -e .
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: candidate-${{ matrix.device }}-${{ github.run_attempt }}
+          pattern: release-*-${{ github.run_attempt }}
           path: ${{ runner.temp }}/bundle
       - name: Publish verified files from this run
         env:
           GH_TOKEN: ${{ github.token }}
           PYTHONPATH: src
-          DEVICE: ${{ matrix.device }}
+          REQUEST: ${{ inputs.device }}
+          FULL_STABLE: ${{ inputs.full_stable }}
+          FIRMWARE_CHECKS: ${{ needs.firmware-checks.result }}
           RELEASES_ENABLED: ${{ vars.RELEASES_ENABLED }}
           PUBLISH_REQUESTED: ${{ inputs.publish }}
           REQUESTED_CHANNEL: ${{ inputs.channel || 'configured' }}
-        run: python scripts/publish.py "$RUNNER_TEMP/bundle" --device "$DEVICE" --apply
+        run: python scripts/publish.py "$RUNNER_TEMP/bundle" --apply

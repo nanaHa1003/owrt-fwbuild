@@ -5,11 +5,13 @@ import platform
 import shutil
 import subprocess
 import tempfile
+import zlib
 from datetime import UTC, datetime
 from pathlib import Path
 
 from openwrt_builder.comparison import compare
 from openwrt_builder.config import resolve
+from openwrt_builder.fit import validate_media
 from openwrt_builder.models import Channel
 from openwrt_builder.upstream import apply_abi_fix, digest, extract_builder, fetch
 from openwrt_builder.validation import collect
@@ -43,7 +45,7 @@ def build(device: str, channel: Channel, baseline: Path) -> None:
     dest = Path("dist") / device / build_id
     with tempfile.TemporaryDirectory() as folder:
         work = Path(folder).resolve()
-        archive, metadata = fetch(work, config.upstream, inputs)
+        archive, metadata = fetch(Path("work").resolve(), config.upstream, inputs)
         builder = extract_builder(archive, work / "builder")
         apply_abi_fix(builder, metadata)
         info = subprocess.check_output(["make", "info"], cwd=builder, text=True)
@@ -60,21 +62,35 @@ def build(device: str, channel: Channel, baseline: Path) -> None:
                 "image",
                 f"PROFILE={inputs['profile']}",
                 f"PACKAGES={' '.join(inputs['packages'])}",
-                f"ROOTFS_FILESYSTEM={inputs['firmware']['filesystem']}",
                 f"FILES={files}",
                 f"BIN_DIR={output}",
             ],
             cwd=builder,
             check=True,
         )
+        generated = sorted(file.name for file in output.iterdir() if file.is_file())
+        print(json.dumps({"generated_files": generated}), flush=True)
         dest.mkdir(parents=True)
         artifacts = collect(output, dest, inputs, metadata)
+        try:
+            media = validate_media(inputs["profile"], dest, artifacts)
+        except (ValueError, OSError, EOFError, zlib.error) as exc:
+            (dest / "validation.json").write_text(
+                json.dumps({"passed": False, "error": str(exc)})
+            )
+            raise
         record = {
-            "schema_version": 1,
+            "schema_version": 2,
             "device": device,
             "target": inputs["target"],
             "profile": inputs["profile"],
+            "filesystem": inputs["firmware"]["filesystem"],
+            "generated_files": generated,
             "provisional": inputs["provisional"],
+            "build_enabled": inputs["build_enabled"],
+            "release_member": os.environ["RELEASE_MEMBER"] == "true",
+            "migration": os.environ["MIGRATION"] == "true",
+            "override": os.environ["REQUESTED_CHANNEL"] != "configured",
             "channel": channel,
             "configured_channel": config.devices[device]["firmware"]["channel"],
             **metadata,
@@ -104,6 +120,7 @@ def build(device: str, channel: Channel, baseline: Path) -> None:
                 "revision",
                 "package_changes",
                 "required_artifacts",
+                *media,
             ],
             "hardware_tested": False,
         }

@@ -8,6 +8,19 @@
           "title": "Pattern",
           "type": "string"
         },
+        "purposes": {
+          "items": {
+            "enum": [
+              "upgrade",
+              "install",
+              "recovery"
+            ],
+            "type": "string"
+          },
+          "minItems": 1,
+          "title": "Purposes",
+          "type": "array"
+        },
         "required": {
           "default": true,
           "title": "Required",
@@ -16,7 +29,8 @@
         "type": {
           "enum": [
             "sysupgrade",
-            "sdcard"
+            "sdcard",
+            "factory"
           ],
           "title": "Type",
           "type": "string"
@@ -24,6 +38,7 @@
       },
       "required": [
         "type",
+        "purposes",
         "pattern"
       ],
       "title": "Artifact",

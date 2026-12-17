@@ -1,5 +1,6 @@
 import argparse
 import json
+import os
 from pathlib import Path
 
 from openwrt_builder.planning import plan
@@ -14,11 +15,17 @@ selection.add_argument("--device", help="Manually select one device")
 parser.add_argument(
     "--channel", choices=["configured", "snapshot", "stable"], default="configured"
 )
+selection.add_argument("--full-stable", action="store_true")
 args = parser.parse_args()
 try:
     result = plan(
         args.root,
         base=args.base,
+        full_stable=args.full_stable,
+        main=os.getenv("GITHUB_REF") == "refs/heads/main",
+        enabled=os.getenv("ENABLED") == "true",
+        publish=os.getenv("PUBLISH") == "true",
+        event=os.getenv("GITHUB_EVENT_NAME", "local"),
         verify_update=args.verify_update,
         stable_targets=args.stable_targets,
         device=args.device,

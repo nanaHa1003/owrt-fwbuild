@@ -1,12 +1,13 @@
-name: Radxa Rock Pi E
+name: Radxa ROCK Pi E v1.2.1
 target: rockchip/armv8
 profile: radxa_rock-pi-e
 provisional: true
-build_enabled: false
+build_enabled: true
 firmware:
   channel: stable
   filesystem: squashfs
 features: [monitoring]
 artifacts:
   - type: sysupgrade
+    purposes: [upgrade, install, recovery]
     pattern: "*-squashfs-sysupgrade.img.gz"

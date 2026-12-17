@@ -41,7 +41,14 @@ def test_candidate_files(tmp_path):
     inputs = {
         "profile": "test",
         "packages": ["luci"],
-        "artifacts": [{"type": "sysupgrade", "pattern": "*-sysupgrade.bin", "required": True}],
+        "artifacts": [
+            {
+                "type": "sysupgrade",
+                "purposes": ["upgrade"],
+                "pattern": "*-sysupgrade.bin",
+                "required": True,
+            }
+        ],
     }
     metadata = {"image_prefix": "openwrt-test"}
     with pytest.raises(ValueError, match="manifest"):
@@ -111,3 +118,107 @@ def test_abi_fix(tmp_path):
     assert metadata["imagebuilder_abi_fix"] == upstream.ABI_FIX
     with pytest.raises(ValueError, match="Unexpected GetABISuffix"):
         upstream.apply_abi_fix(tmp_path, metadata)
+
+
+@pytest.mark.parametrize("filesystem", ["ext4", "squashfs"])
+def test_rockchip_filesystem(tmp_path, filesystem):
+    prefix = "openwrt-rockchip-armv8-radxa_rock-pi-e"
+    profile = "radxa_rock-pi-e"
+    dest = tmp_path / "dest"
+    dest.mkdir()
+    inputs = {
+        "target": "rockchip/armv8",
+        "profile": profile,
+        "packages": [],
+        "firmware": {"filesystem": filesystem},
+        "artifacts": [
+            {
+                "type": "sysupgrade",
+                "purposes": ["upgrade"],
+                "pattern": f"*-{filesystem}-sysupgrade.img.gz",
+                "required": True,
+            }
+        ],
+    }
+    metadata = {"image_prefix": prefix, "revision": "r1"}
+    images = []
+    for fs in ["ext4", "squashfs"]:
+        path = tmp_path / f"{prefix}-{fs}-sysupgrade.img.gz"
+        path.write_text(fs)
+        images.append(
+            {
+                "type": "sysupgrade",
+                "purposes": ["upgrade"],
+                "name": path.name,
+                "filesystem": fs,
+                "sha256": upstream.digest(path),
+                "size": len(fs),
+            }
+        )
+    info = {
+        "target": inputs["target"],
+        "version_code": "r1",
+        "profiles": {profile: {"image_prefix": prefix, "images": images}},
+    }
+    overview = tmp_path / "profiles.json"
+    overview.write_text(json.dumps(info))
+    (tmp_path / f"{prefix}.manifest").write_text("base-files - 1")
+    result = collect(tmp_path, dest, inputs, metadata)
+    name = f"{prefix}-{filesystem}-sysupgrade.img.gz"
+    assert [item["filename"] for item in result] == [name]
+    assert list(dest.glob("*.img.gz")) == [dest / name]
+    chosen = next(item for item in images if item["name"] == name)
+    images.append(chosen)
+    overview.write_text(json.dumps(info))
+    with pytest.raises(ValueError, match="ambiguous"):
+        collect(tmp_path, dest, inputs, metadata)
+    images.pop()
+    chosen["filesystem"] = "wrong"
+    overview.write_text(json.dumps(info))
+    with pytest.raises(ValueError, match="metadata mismatch"):
+        collect(tmp_path, dest, inputs, metadata)
+    (tmp_path / name).rename(tmp_path / name.replace(profile, profile + "-v3"))
+    with pytest.raises(ValueError, match="Expected one"):
+        collect(tmp_path, dest, inputs, metadata)
+
+
+def test_conflicting_pattern(root):
+    from openwrt_builder.config import resolve
+
+    path = root / "config/devices/rock-pi-e.yaml"
+    path.write_text(path.read_text().replace("squashfs-sysupgrade", "ext4-sysupgrade"))
+    with pytest.raises(ValueError, match="filesystem"):
+        resolve(root)
+
+
+@pytest.mark.parametrize(
+    "uses", [[], ["upgrade", "upgrade"], ["install"], ["upgrade", "install"]]
+)
+def test_sysupgrade_purposes(uses):
+    from pathlib import Path
+
+    from openwrt_builder.config import resolve
+    from openwrt_builder.models import Device
+
+    inputs = resolve(Path.cwd()).devices["cudy-tr3000"]
+    inputs.pop("overlays")
+    inputs["artifacts"][0]["purposes"] = uses
+    with pytest.raises(ValueError):
+        Device.model_validate(inputs)
+
+
+def test_install_media_contracts():
+    from pathlib import Path
+
+    from openwrt_builder.config import resolve
+
+    devices = resolve(Path.cwd()).devices
+    assert len(devices["rock-pi-e"]["artifacts"]) == 1
+    assert devices["rock-pi-e"]["artifacts"][0]["purposes"] == [
+        "upgrade",
+        "install",
+        "recovery",
+    ]
+    assert devices["gl-mt6000"]["artifacts"][1]["type"] == "factory"
+    assert devices["cudy-tr3000"]["artifacts"][0]["purposes"] == ["upgrade"]
+    assert devices["bpi-r4-pro-4e"]["artifacts"][1]["purposes"] == ["install", "recovery"]

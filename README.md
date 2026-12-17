@@ -37,8 +37,9 @@ The first command selects all enabled stable devices. For comparisons, point
 `--base` at a complete previous checkout with valid configuration. Both
 scripts accept `--root` for the current checkout. The planner compares
 resolved inputs including feature references, file hashes and modes.
-Changes to Python files in `src/` or `scripts/`, or to `pyproject.toml`,
-affect all devices. Documentation alone leaves `matrix.include` empty.
+ImageBuilder code, configuration resolution and build dependencies affect
+all devices. Validation, uncertain Python changes and build workflow edits
+exercise candidates. Publishing, cleanup and test edits use fixture checks. Documentation alone leaves `matrix.include` empty.
 
 Use the JSON `matrix` for GitHub Actions, skipping downstream jobs when
 `include` is empty. Inspect `reasons` and `manual_snapshots` for exclusions.
@@ -62,7 +63,11 @@ hyphens, starting with a letter or digit. Set the stable version once in
 - Combine `config/common.yaml`, referenced `config/features/<name>.yaml`
   files and device packages. Use `packages: [htop, -ppp]` to add and remove
   packages relative to upstream defaults. Changes are sorted and deduplicated.
-  Adding and removing the same name fails.
+  Adding and removing the same name fails. For example, common
+  `packages: [luci]`, feature `packages: [htop]` and device
+  `packages: [htop, -ppp]` resolve to `[-ppp, htop, luci]`. Both the feature
+  and the device requested htop, so dropping just one request retains it.
+  These examples are not a production inventory.
 - Put optional public files under `overlays/common/`, `overlays/features/<name>/`
   or `overlays/devices/<id>/` relative to the firmware root. For example,
   `overlays/common/etc/example` maps to `/etc/example`. Only regular files
@@ -109,13 +114,16 @@ Both [Rockchip profiles](https://github.com/openwrt/openwrt/blob/v25.12.6/target
 use RK3328. A running image can report its own device tree, so confirm
 the printed board revision as well.
 
-Keep ambiguous devices disabled. Give incompatible variants separate IDs.
+All four profiles are enabled for provisional candidate checks. The maintainer
+identified ROCK Pi E v1.2.1 and confirmed 256 MB flash for both TR3000 units.
+Build one TR3000 candidate. Defer board and partition checks to deployment.
+Give incompatible variants separate IDs.
 Once confirmed, update the profile, filesystem and artifact pattern together,
 enable the device in its YAML file, and run validation and planning before
 opening a PR. Review the candidate and the runner's ImageBuilder profile
 check. With publishing enabled, merging an enabled stable profile can
-publish an image even when `provisional` is true. Confirm the intended
-release scope before merging.
+only publish once hardware eligibility has been reviewed and `provisional`
+is explicitly false.
 
 ## Hosted test candidates
 
@@ -124,7 +132,7 @@ job for each selected device. Use **Actions → Firmware candidates → Run work
 with `bpi-r4-pro-4e` for a manual snapshot or `gl-mt6000` for stable. Keep
 `channel` set to `configured` unless testing an override. The build record
 keeps both channels. Set `build_enabled: false` to validate a profile without
-building it, as for the TR3000 and Rock Pi E. The default is true.
+building it, for example while investigating a new board. The default is true.
 `provisional` records hardware uncertainty independently of build selection.
 
 Each Linux job checks the official usign signature on `sha256sums` against
@@ -160,6 +168,11 @@ does not verify boot, retained settings or network access. Keep a tested
 recovery path before changing storage. The R4 Pro 4E SD card image is for
 recovery. Changing between eMMC and microSD requires manual intervention.
 Do not assume automatic rollback.
+
+Rockchip 25.12.6 enables both ext4 and SquashFS. The ImageBuilder Makefile
+does not consume `ROOTFS_FILESYSTEM`. The runner logs generated names and
+collects the exact profile and filesystem match from `profiles.json`, checking
+its size and hash. Change the artifact pattern together with the filesystem.
 
 For 25.12.6 only, the build applies the
 [upstream APK tag parsing fix](https://github.com/openwrt/openwrt/commit/2781973f34246c3ec4a06977e5f974c200c397b4)
@@ -216,47 +229,79 @@ python scripts/publish.py ./candidate --device gl-mt6000
 python scripts/cleanup.py
 ```
 
-The preview checks the complete bundle and proposes a tag. Stable tags look
-like `gl-mt6000/v25.12.6-build.1`. Snapshot prereleases use tags such as
-`bpi-r4-pro-4e/snapshot-r39419-5e5b4b3dbe-build.1`. Numbers advance per
-device and upstream version or revision. Select downloads by device, channel
-and image type. A repository-wide latest release cannot identify the device.
+A device preview verifies a candidate and suggests a tag. It cannot publish.
+Stable tags such as `v25.12.6-build.1` advance per upstream version across
+all eligible devices. Snapshot prereleases retain the device namespace,
+for example `bpi-r4-pro-4e/snapshot-r39419-5e5b4b3dbe-build.1`, and never
+become Latest. Read `release.json` (schema version 1) to select a profile,
+revision and file by purpose. Metadata files such as `gl-mt6000-build.json`
+carry device prefixes. Check `sha256sums` against the final filenames.
 
-Each bundle contains the images listed in `build.json`, the installed
-`manifest.txt`, `validation.json`, `diff.json` and `sha256sums`. The first
-comparison reports a null baseline. Later jobs compare package versions
-using ImageBuilder's APK tool and report image sizes against the newest
-matching release published by `github-actions[bot]`. Baseline asset digests
-must match GitHub's metadata. Package feeds can change between builds even
-when the upstream version stays fixed.
+Each candidate contains the images listed in `build.json`, the installed
+`manifest.txt`, `validation.json`, `diff.json` and `sha256sums`. Baselines
+use the newest matching bot release including older device-specific stable
+tags. An absent device falls back to older entries. Corrupt metadata fails
+the build. Without a baseline the comparison reports null. Inspect package
+changes and image sizes because feeds can change between builds.
 
-### Enable publishing
+### Publication policy
 
-Review source distribution obligations, branch access and tag permissions
-before enabling releases. Anyone able to push to main can change what gets
-published. The workflow checks the branch name and current commit without
-requiring branch protection. Provisional images are labeled as unverified.
+All current devices are provisional. Even with `RELEASES_ENABLED=true`,
+they produce candidates only. The fixed `firmware-checks` job requires CI
+and required builds on the same commit. Optional stable migration failures
+are reported separately. Pull requests never publish.
 
-In **Settings → Secrets and variables → Actions → Variables**, set the
-repository variable `RELEASES_ENABLED` to `true` to enable both paths below.
-Remove it to disable future publication.
+- A push to main with publication enabled and an eligible stable image
+  change rebuilds all enabled, non-provisional stable profiles. Affected
+  provisional devices still get incremental checks. Validation-only edits
+  cannot initiate a release. See `release` in the plan for the trigger,
+  incremental devices, expected members and exclusions.
+- In **Actions → Firmware candidates → Run workflow**, select main, leave
+  the device blank, choose `full_stable`, keep `channel` configured and
+  explicitly choose `publish` for a full release. An empty set writes nothing.
+  Alternatively request one configured snapshot explicitly for a prerelease.
+  A single stable device or override is always candidate-only.
+- To inspect a full set before upload, run `python scripts/publish.py DIR`
+  in a trusted workflow environment with one extracted bundle per subdirectory
+  and the same event and checks as publication. It defaults to dry run.
 
-- Pushes to main rebuild affected stable devices at the merged commit.
-  Pull requests and migration tests never publish.
-- Under **Actions → Firmware candidates → Run workflow**, choose main, a
-  device and the configured channel. Select `publish` explicitly. A channel
-  override is test-only. The optional reason becomes public build metadata.
-
-Only the publish job has write access. It verifies the same run and attempt,
-reserves a new tag, uploads verified files to a draft and checks the uploaded
-digests before publishing. A failed upload may leave a tag or draft. Inspect
-the failed run and draft before retrying. Rerun the entire workflow to create
-a fresh candidate. Existing tags are never moved or reused.
+Only the serialized publishing job has write access. It rechecks the
+configuration and main HEAD, requires one complete set from this run and
+attempt, reserves a fresh tag and verifies draft asset digests before making
+the release public. A failed upload may leave a tag or draft. Inspect the
+failure and rerun **all jobs** to refresh pins and rebuild every member.
+Earlier candidates and tags are never reused. Review source distribution
+obligations and access to main before promoting a device.
 
 ### Preview retention
 
-Run **Actions → Preview firmware retention** to list older releases for
-review. The policy keeps the newest five stable and three snapshot releases
-per device. This workflow only reads GitHub. It never removes releases or
-tags. Confirm private backups of deployed and recovery images before any
-future deletion.
+**Actions → Preview firmware retention** keeps the newest five aggregate
+stable releases and three snapshot prereleases per device in its preview.
+It preserves historical device-specific stable releases and performs no
+deletions.
+
+## Image selection
+
+Build metadata version 2 records the filesystem, generated names and explicit
+artifact purposes. Each physical file is listed once. Version 1 releases
+remain comparison baselines, never publication inputs.
+
+| Profile | Upgrade | Installation and recovery |
+| --- | --- | --- |
+| GL-MT6000 | SquashFS sysupgrade BIN | Factory BIN for the OpenWrt U-Boot path only. Do not infer compatibility with the vendor web UI. |
+| TR3000 256 MB V1 | Matching layout sysupgrade BIN | Unconfirmed. No stock installer is offered. |
+| ROCK Pi E v1.2.1 | Selected SquashFS disk image | The same IMG.GZ also serves as installation and recovery media. |
+| R4 Pro 4E | One shared sysupgrade ITB | SD IMG.GZ for installation and recovery. Boot components are excluded from routine upgrades. |
+
+The [original MT6000 support commit](https://lists.infradead.org/pipermail/lede-commits/2023-December/019756.html)
+identifies the factory path. Confirm the installed bootloader independently.
+The factory artifact does not authorize changing boot components.
+
+R4 Pro 4E validation uses `fdtget` from device-tree-compiler to follow the
+base and WAN PHY, WAN SFP, CN13 and CN14 FIT references observed at
+`r39419-5e5b4b3dbe`. It checks the SD GPT signature and gzip stream separately.
+Neither check establishes boot selection or hardware compatibility.
+
+See [ImageBuilder downloads](docs/imagebuilder.md) for sharing and measurement.
+
+See [R4 Pro boot media and WAN selection](docs/r4-pro-wan.md) for the open first-boot decision.

@@ -8,6 +8,8 @@ firmware:
 features: [monitoring]
 artifacts:
   - type: sysupgrade
+    purposes: [upgrade]
     pattern: "*-squashfs-sysupgrade.itb"
   - type: sdcard
+    purposes: [install, recovery]
     pattern: "*-sdcard.img.gz"
