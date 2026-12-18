@@ -48,7 +48,15 @@ exercise candidates. The plan's `pyproject` field explains whether parsed
 TOML changes affect runtime dependencies, Python compatibility or build
 requirements. Development extras, Ruff, pytest and descriptive changes alone
 run CI without preparing builders. Unclassified changes trigger validation.
-Publishing, cleanup and test edits use fixture checks. Documentation alone leaves `matrix.include` empty.
+Publishing, cleanup and test edits use fixture checks. Documentation alone
+leaves `matrix.include` empty.
+
+Source responsibilities are listed in
+[`impact.py`](src/openwrt_builder/impact.py). The planner checks paths in both
+checkouts, including removals and the source and destination of moves. When
+changes have different effects, the highest impact wins. New Python paths
+default to candidate validation, and the test suite requires an explicit
+classification for each repository source file.
 
 Use the JSON `matrix` for GitHub Actions, skipping downstream jobs when
 `include` is empty. Inspect `reasons` and `manual_snapshots` for exclusions.
