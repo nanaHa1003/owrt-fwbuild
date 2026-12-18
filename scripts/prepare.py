@@ -12,7 +12,7 @@ parser.add_argument("--channel", choices=["stable", "snapshot"], required=True)
 parser.add_argument("--mode", choices=["pin", "read", "download"], required=True)
 args = parser.parse_args()
 config = resolve(Path.cwd())
-if args.target not in {item["target"] for item in config.devices.values()}:
+if args.target not in {item.target for item in config.resolved_devices.values()}:
     parser.error("Unknown target")
 pin = Path("work/pin")
 pin.mkdir(parents=True, exist_ok=True)

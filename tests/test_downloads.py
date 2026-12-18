@@ -109,13 +109,18 @@ def test_signed_pin_consumption(root, monkeypatch):
     with pytest.raises(ValueError, match="profile checksum"):
         verify_builder(record, config, "1")
     files[archive] = b"changed upstream"
-    assert upstream.fetch(root, config.upstream, inputs)[1]["imagebuilder_sha256"] == expected
+    assert (
+        upstream.fetch(root, config.upstream, config.resolved_devices["gl-mt6000"])[1][
+            "imagebuilder_sha256"
+        ]
+        == expected
+    )
     cached.write_bytes(b"damaged")
     with pytest.raises(ValueError, match="Checksum mismatch"):
-        upstream.fetch(root, config.upstream, inputs)
+        upstream.fetch(root, config.upstream, config.resolved_devices["gl-mt6000"])
     (pin / "sha256sums").write_bytes(signed + b" ")
     with pytest.raises(ValueError, match="signature"):
-        upstream.fetch(root, config.upstream, inputs)
+        upstream.fetch(root, config.upstream, config.resolved_devices["gl-mt6000"])
 
 
 def test_verified_downloads(tmp_path, monkeypatch):

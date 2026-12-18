@@ -110,7 +110,7 @@ class Artifact(Model):
     required: bool = True
 
 
-class Device(Layer):
+class DeviceProfile(Model):
     name: str = Field(min_length=1)
     target: str = Field(pattern=r"^[a-z0-9][a-z0-9_-]*/[a-z0-9][a-z0-9_-]*$")
     profile: str = Field(pattern=r"^[a-z0-9][a-z0-9_.-]*$")
@@ -149,3 +149,22 @@ class Device(Layer):
                 if artifact.pattern not in {prefix + ext for ext in ("bin", "itb", "img.gz")}:
                     raise ValueError("Sysupgrade pattern must match the configured filesystem")
         return self
+
+
+class Device(Layer, DeviceProfile):
+    pass
+
+
+class OverlayFile(Model):
+    sha256: Checksum
+    mode: int
+
+
+class ResolvedDevice(DeviceProfile):
+    """The effective configuration after layer and catalog resolution."""
+
+    packages: list[Package]
+    external_packages: dict[Identifier, Theme | Tool]
+    overlays: dict[str, OverlayFile]
+    services: Services
+    validation: Validation

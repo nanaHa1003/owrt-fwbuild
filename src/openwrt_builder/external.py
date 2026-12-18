@@ -12,6 +12,7 @@ from pathlib import Path, PurePosixPath
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
+from .diagnostics import PublicDiagnosticNote
 from .models import External, Theme, Tool
 
 LIMIT = 8 * 1024 * 1024
@@ -147,7 +148,9 @@ def resolve_asset(
         if exc.code in (403, 429):
             # Only report numeric quota headers, never request credentials or response bodies.
             mode = "authenticated" if token else "anonymous"
-            exc.add_note(f"GitHub release metadata for {repo} {tag} ({mode}).")
+            exc.add_note(
+                PublicDiagnosticNote(f"GitHub release metadata for {repo} {tag} ({mode}).")
+            )
             for header in (
                 "X-RateLimit-Limit",
                 "X-RateLimit-Remaining",
@@ -156,7 +159,7 @@ def resolve_asset(
             ):
                 value = (exc.headers or {}).get(header, "")
                 if re.fullmatch(r"[0-9]{1,12}", value):
-                    exc.add_note(f"{header}: {value}")
+                    exc.add_note(PublicDiagnosticNote(f"{header}: {value}"))
         raise
     if release["tag_name"] != tag or release["draft"] or release["prerelease"]:
         raise ValueError("Expected a published stable release")

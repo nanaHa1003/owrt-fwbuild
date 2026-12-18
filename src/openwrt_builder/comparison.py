@@ -2,6 +2,8 @@ import re
 import subprocess
 from pathlib import Path
 
+from .diagnostics import Diagnostic, ValidationFailure
+
 
 def packages(manifest: str) -> dict[str, str]:
     result = {}
@@ -10,10 +12,14 @@ def packages(manifest: str) -> dict[str, str]:
     for number, line in enumerate(manifest.splitlines(), 1):
         match = re.fullmatch(r"(\S+) - (\S+)", line)
         if not match:
-            raise ValueError(f"Invalid manifest entry at line {number}")
+            raise ValidationFailure(
+                Diagnostic.MANIFEST_ENTRY, f"Invalid manifest entry at line {number}"
+            )
         name, version = match.groups()
         if name in result:
-            raise ValueError(f"Duplicate manifest package: {name}")
+            raise ValidationFailure(
+                Diagnostic.MANIFEST_DUPLICATE, f"Duplicate manifest package: {name}"
+            )
         result[name] = version
     return result
 

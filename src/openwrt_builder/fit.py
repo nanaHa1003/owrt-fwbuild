@@ -7,6 +7,8 @@ import zlib
 from itertools import pairwise
 from pathlib import Path
 
+from .diagnostics import Diagnostic, ValidationFailure
+
 BASE = "mt7988a-bananapi-bpi-r4-pro"
 BOARD = BASE + "-4e"
 OVERLAYS = (BOARD + "-wan-phy", BOARD + "-wan-sfp", BASE + "-cn13", BASE + "-cn14")
@@ -17,14 +19,17 @@ def read_fit(image: Path, node: str, prop: str) -> str:
         ["fdtget", "-t", "s", image, node, prop], capture_output=True, text=True
     )
     if result.returncode:
-        raise ValueError(f"Malformed FIT or missing {node}/{prop}: {result.stderr.strip()}")
+        raise ValidationFailure(
+            Diagnostic.FIT_PROPERTY,
+            f"Malformed FIT or missing {node}/{prop}: {result.stderr.strip()}",
+        )
     return result.stdout.strip()
 
 
 def validate_fit(image: Path) -> None:
     base = "config-" + BOARD
     if read_fit(image, "/configurations", "default") != base:
-        raise ValueError("Unexpected default FIT configuration")
+        raise ValidationFailure(Diagnostic.FIT_DEFAULT, "Unexpected default FIT configuration")
     for config, prop, kind in [
         (base, "kernel", "kernel"),
         (base, "loadables", "filesystem"),
@@ -33,9 +38,13 @@ def validate_fit(image: Path) -> None:
     ]:
         ref = read_fit(image, "/configurations/" + config, prop)
         if not ref or "/" in ref or (config in OVERLAYS and ref != "fdt-" + config):
-            raise ValueError(f"Invalid FIT reference in {config}: {ref}")
+            raise ValidationFailure(
+                Diagnostic.FIT_REFERENCE, f"Invalid FIT reference in {config}: {ref}"
+            )
         if read_fit(image, "/images/" + ref, "type") != kind:
-            raise ValueError(f"Invalid FIT image type for {ref}")
+            raise ValidationFailure(
+                Diagnostic.FIT_IMAGE_TYPE, f"Invalid FIT image type for {ref}"
+            )
 
 
 def production_size(image: Path) -> int:
@@ -80,10 +89,12 @@ def validate_sd(image: Path, upgrade: Path) -> None:
             or first > last
             or (backup - last - 1) * 512 < count * width
         ):
-            raise ValueError("Invalid SD GPT header or bounds")
+            raise ValidationFailure(Diagnostic.GPT_BOUNDS, "Invalid SD GPT header or bounds")
         table = disk.read(count * width)
         if len(table) != count * width or zlib.crc32(table) != table_crc:
-            raise ValueError("Truncated or corrupt GPT partition table")
+            raise ValidationFailure(
+                Diagnostic.GPT_TABLE, "Truncated or corrupt GPT partition table"
+            )
         parts = []
         for entry in range(0, len(table), width):
             if table[entry : entry + 16] == bytes(16):

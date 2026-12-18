@@ -5,6 +5,7 @@ import shlex
 import stat
 from pathlib import Path
 
+from .diagnostics import Diagnostic, ValidationFailure
 from .models import Services, Validation
 
 
@@ -22,7 +23,9 @@ def check_capabilities(installed: dict[str, str], validation: Validation) -> Non
             raise ValueError("Expected one matching full mbedTLS wpad provider")
     missing = set(validation.required_packages) - installed.keys()
     if missing:
-        raise ValueError(f"Missing image capabilities: {sorted(missing)}")
+        raise ValidationFailure(
+            Diagnostic.CAPABILITIES, f"Missing image capabilities: {sorted(missing)}"
+        )
 
 
 def executable(root: Path, path: Path) -> bool:
@@ -94,7 +97,10 @@ def check_root(root: Path, services: Services, validation: Validation) -> dict:
         if not (root / "etc/init.d" / service).is_file() or any(
             (root / "etc/rc.d").glob(f"S[0-9][0-9]{service}")
         ):
-            raise ValueError(f"Missing or unexpectedly enabled service: {service}")
+            raise ValidationFailure(
+                Diagnostic.DISABLED_SERVICE,
+                f"Missing or unexpectedly enabled service: {service}",
+            )
     for service in services.enabled:
         if not any(
             link.is_symlink() and link.resolve() == root / "etc/init.d" / service
@@ -109,7 +115,7 @@ def check_root(root: Path, services: Services, validation: Validation) -> dict:
             executable(root, root / directory / command)
             for directory in ("usr/bin", "usr/libexec", "usr/lib", "usr/sbin", "bin", "sbin")
         ):
-            raise ValueError(f"Missing installed command: {command}")
+            raise ValidationFailure(Diagnostic.COMMAND, f"Missing installed command: {command}")
     if "travelmate-disabled" in validation.checks:
         check_travelmate((root / "etc/config/travelmate").read_text())
     return {

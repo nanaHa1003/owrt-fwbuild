@@ -6,7 +6,7 @@ from tempfile import TemporaryDirectory
 from ruamel.yaml import YAML
 
 from .config import Configuration, eligible, resolve
-from .models import Channel
+from .models import Channel, ResolvedDevice
 from .upstream import download, target_index
 
 
@@ -84,6 +84,7 @@ def change_scope(root: Path, base: Path, project: str) -> str:
             continue
         if str(path) in {
             "scripts/build.py",
+            "src/openwrt_builder/build.py",
             "src/openwrt_builder/upstream.py",
             "src/openwrt_builder/external.py",
             "src/openwrt_builder/policy.py",
@@ -96,9 +97,9 @@ def change_scope(root: Path, base: Path, project: str) -> str:
 
 def stable_support(config: Configuration, targets: Path | None) -> dict[str, str]:
     if targets is None:
-        return dict.fromkeys(config.devices, "unchecked")
+        return dict.fromkeys(config.resolved_devices, "unchecked")
     profiles = {}
-    for target in sorted({item["target"] for item in config.devices.values()}):
+    for target in sorted({item.target for item in config.resolved_devices.values()}):
         path = targets / target / "profiles.json"
         index = json.loads(path.read_bytes())
         if (
@@ -110,8 +111,8 @@ def stable_support(config: Configuration, targets: Path | None) -> dict[str, str
             raise ValueError(f"Invalid or mismatched stable index: {path}")
         profiles[target] = index["profiles"]
     return {
-        key: "supported" if item["profile"] in profiles[item["target"]] else "unsupported"
-        for key, item in config.devices.items()
+        key: "supported" if item.profile in profiles[item.target] else "unsupported"
+        for key, item in config.resolved_devices.items()
     }
 
 
@@ -126,10 +127,10 @@ def update_support(current: Configuration, previous: Configuration) -> tuple[dic
         targets = work / "current"
         snapshots = {
             key: item
-            for key, item in current.devices.items()
-            if item["firmware"]["channel"] == "snapshot" and item["build_enabled"]
+            for key, item in current.resolved_devices.items()
+            if item.firmware.channel == "snapshot" and item.build_enabled
         }
-        for target in sorted({item["target"] for item in current.devices.values()}):
+        for target in sorted({item.target for item in current.resolved_devices.values()}):
             path = targets / target
             path.mkdir(parents=True)
             target_index(path, current.upstream, target, stable=True)
@@ -139,15 +140,29 @@ def update_support(current: Configuration, previous: Configuration) -> tuple[dic
         for key, item in snapshots.items():
             if support[key] != "supported":
                 continue
-            target = item["target"]
+            target = item.target
             if target not in old_profiles:
                 path = work / "previous" / target
                 path.mkdir(parents=True)
                 index, *_ = target_index(path, previous.upstream, target, stable=True)
                 old_profiles[target] = index["profiles"]
-            if item["profile"] not in old_profiles[target]:
+            if item.profile not in old_profiles[target]:
                 candidates.add(key)
     return support, candidates
+
+
+def image_inputs(device: ResolvedDevice | None) -> tuple:
+    if device is None:
+        return ()
+    return (
+        device.target,
+        device.profile,
+        device.firmware,
+        device.packages,
+        device.external_packages,
+        device.overlays,
+        device.services.disabled,
+    )
 
 
 def plan(
@@ -165,7 +180,7 @@ def plan(
     channel: Channel | None = None,
 ) -> dict:
     current = resolve(root)
-    if device is not None and device not in current.devices:
+    if device is not None and device not in current.resolved_devices:
         raise ValueError(f"Unknown device: {device}")
     if channel and not device:
         raise ValueError("A channel override requires --device")
@@ -199,9 +214,9 @@ def plan(
     include = []
     reasons = {}
     reminders = []
-    for key, inputs in current.devices.items():
-        configured = inputs["firmware"]["channel"]
-        if not inputs["build_enabled"]:
+    for key, inputs in current.resolved_devices.items():
+        configured = inputs.firmware.channel
+        if not inputs.build_enabled:
             if key == device:
                 raise ValueError(f"Builds disabled for {key}")
             reasons[key] = "disabled"
@@ -212,7 +227,7 @@ def plan(
             and selected == "stable"
             and support[key] == "unsupported"
         ):
-            raise ValueError(f"{key}: Unsupported stable profile: {inputs['profile']}")
+            raise ValueError(f"{key}: Unsupported stable profile: {inputs.profile}")
         if device is not None:
             if key != device:
                 reasons[key] = "not_requested"
@@ -228,7 +243,7 @@ def plan(
             reason = "new_stable_support"
         elif previous is None:
             reason = "initial"
-        elif previous.devices.get(key) != inputs:
+        elif previous.resolved_devices.get(key) != inputs:
             reason = "configuration_changed"
         elif getattr(previous.upstream, configured) != getattr(current.upstream, configured):
             reason = "upstream_changed"
@@ -248,9 +263,9 @@ def plan(
                 "channel": selected,
                 "migration": key in candidates,
                 "version": current.upstream.stable.version if selected == "stable" else None,
-                "provisional": inputs["provisional"],
+                "provisional": inputs.provisional,
                 "release_eligible": (
-                    not inputs["provisional"]
+                    not inputs.provisional
                     and key not in candidates
                     and not channel
                     and main
@@ -260,7 +275,7 @@ def plan(
             }
         )
     if previous:
-        for key in sorted(previous.devices.keys() - current.devices.keys()):
+        for key in sorted(previous.resolved_devices.keys() - current.resolved_devices.keys()):
             reasons[key] = "removed"
     incremental = [row["device"] for row in include if not full_stable]
     trigger = "no_eligible_image_change"
@@ -275,19 +290,8 @@ def plan(
         and (
             scope == "image"
             or updated
-            or current.devices[key]["services"]["disabled"]
-            != previous.devices.get(key, {}).get("services", {}).get("disabled")
-            or any(
-                current.devices[key][field] != previous.devices.get(key, {}).get(field)
-                for field in (
-                    "target",
-                    "profile",
-                    "firmware",
-                    "packages",
-                    "external_packages",
-                    "overlays",
-                )
-            )
+            or image_inputs(current.resolved_devices[key])
+            != image_inputs(previous.resolved_devices.get(key))
         )
         for key in stable
     ):
@@ -308,25 +312,25 @@ def plan(
             )
     include.sort(key=lambda row: row["device"])
     exclusions = {}
-    for key, item in current.devices.items():
+    for key, item in current.resolved_devices.items():
         if key in members:
             continue
-        if not item["build_enabled"]:
+        if not item.build_enabled:
             exclusions[key] = "disabled"
         elif key in candidates:
             exclusions[key] = "migration"
-        elif item["provisional"]:
+        elif item.provisional:
             exclusions[key] = "provisional"
         elif channel:
             exclusions[key] = "channel_override"
-        elif item["firmware"]["channel"] == "snapshot":
+        elif item.firmware.channel == "snapshot":
             exclusions[key] = "manual_snapshot_only"
         else:
             exclusions[key] = trigger
     builders = {}
     for row in include:
         row["publish"] = row["device"] in members
-        target = current.devices[row["device"]]["target"]
+        target = current.resolved_devices[row["device"]].target
         key = f"{row['version'] or 'snapshot'}-{target.replace('/', '-')}"
         row["builder"] = key
         row["target"] = target

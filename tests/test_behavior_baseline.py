@@ -23,7 +23,9 @@ def test_resolved_firmware_baseline():
     assert config.devices.keys() == expected["devices"].keys()
     for device, baseline in expected["devices"].items():
         channel = baseline["channel"]
-        actual = config.build_inputs(device, channel, manual=channel == "snapshot")
+        actual = config.build_inputs(device, channel, manual=channel == "snapshot").model_dump(
+            mode="json"
+        )
         for field in ("name", "profile", "target"):
             assert actual[field] == baseline[field], (device, field)
         assert actual["firmware"] == {"channel": channel, "filesystem": "squashfs"}

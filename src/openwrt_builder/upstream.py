@@ -11,7 +11,7 @@ from urllib.request import urlopen
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
-from .models import Upstream
+from .models import ResolvedDevice, Upstream
 
 # https://github.com/openwrt/keyring/blob/master/usign/b5043e70f9a75cde
 PUBLIC_KEY = base64.b64decode("RWS1BD5w+adc3j2Hqg9+b66CvLR7NlHbsj7wjNVj0XGt/othDgIAOJS+")
@@ -104,15 +104,15 @@ def ensure_archive(url: str, archive: Path, sums: bytes) -> str:
     return checksum
 
 
-def fetch(work: Path, upstream: Upstream, inputs: dict) -> tuple[Path, dict]:
+def fetch(work: Path, upstream: Upstream, inputs: ResolvedDevice) -> tuple[Path, dict]:
     index, url, archive, sums = target_index(
         work / "pin",
         upstream,
-        inputs["target"],
-        stable=inputs["firmware"]["channel"] == "stable",
+        inputs.target,
+        stable=inputs.firmware.channel == "stable",
         pinned=True,
     )
-    profile = inputs["profile"]
+    profile = inputs.profile
     if profile not in index["profiles"]:
         raise ValueError(f"Unsupported profile: {profile}")
     archive = work / "archive" / archive.name
