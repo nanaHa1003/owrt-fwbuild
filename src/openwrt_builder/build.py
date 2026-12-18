@@ -14,7 +14,7 @@ from .config import resolve
 from .diagnostics import BuildRequestError, PublicDiagnosticNote, ValidationFailure
 from .external import check_external, stage_external
 from .fit import validate_media
-from .inventory import check_capabilities, check_root
+from .inventory import check_capabilities, verify_inventory
 from .models import Channel, ResolvedDevice, Upstream
 from .upstream import apply_abi_fix, digest, extract_builder, fetch
 from .validation import collect
@@ -165,7 +165,7 @@ def build(context: BuildContext, *, token: str | None = None) -> None:
             stage = "external"
             check_external(pins, builder, root, installed, inputs.firmware.filesystem)
             stage = "inventory"
-            inventory = check_root(root, inputs.services, inputs.validation)
+            inventory = verify_inventory(root, builder, inputs)
             stage = "media"
             media = validate_media(inputs.profile, dest, artifacts)
             stage = "comparison"

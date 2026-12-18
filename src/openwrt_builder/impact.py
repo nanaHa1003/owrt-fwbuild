@@ -58,6 +58,7 @@ ADMINISTRATION_INPUTS = frozenset(
     }
 )
 BUILD_WORKFLOW = Path(".github/workflows/build.yml")
+BUILD_MODULE = Path("src/openwrt_builder/build.py")
 IMPACT_ORDER = {impact: rank for rank, impact in enumerate(Impact)}
 
 
@@ -135,6 +136,18 @@ def publish_job_only(before: bytes, after: bytes) -> bool:
     return left == right
 
 
+def inventory_wiring_only(before: bytes, after: bytes) -> bool:
+    """Recognize the overlay verifier wiring while keeping other build edits image-scoped."""
+    old_import = b"from .inventory import check_capabilities, check_root\n"
+    old_call = b"inventory = check_root(root, inputs.services, inputs.validation)\n"
+    new_import = b"from .inventory import check_capabilities, verify_inventory\n"
+    new_call = b"inventory = verify_inventory(root, builder, inputs)\n"
+    return (
+        before.count(old_import) == before.count(old_call) == 1
+        and before.replace(old_import, new_import).replace(old_call, new_call) == after
+    )
+
+
 def change_scope(root: Path, base: Path, project: Impact) -> Impact:
     scope = project
     for path in sorted(source_paths(root) | source_paths(base) | {BUILD_WORKFLOW}):
@@ -147,5 +160,13 @@ def change_scope(root: Path, base: Path, project: Impact) -> Impact:
             continue
         if path == BUILD_WORKFLOW and before and after and publish_job_only(before, after):
             continue
-        scope = max(scope, source_impact(path), key=IMPACT_ORDER.__getitem__)
+        impact = (
+            Impact.VALIDATION
+            if path == BUILD_MODULE
+            and before
+            and after
+            and (inventory_wiring_only(before, after) or inventory_wiring_only(after, before))
+            else source_impact(path)
+        )
+        scope = max(scope, impact, key=IMPACT_ORDER.__getitem__)
     return scope

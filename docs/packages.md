@@ -48,11 +48,14 @@ hostapd-common and the MediaTek driver. OpenSSL dependencies can coexist with it
   Travelmate's disabled setting. The USB hook starts usbmuxd only when enabled.
   Leave LLDP off on untrusted links. There is no cross-VLAN mDNS reflection,
   NetBird enrollment, DNS override, routing policy or forwarding rule here.
-- On supported upgrades from these images, keep.d entries retain optional
-  service links and NetBird state in `/root/.config/netbird/`. OpenWrt preserves
-  disabled services. Existing installations without these entries may need
-  private provisioning again. Keep all backups private. Enroll each device
-  separately and never copy its identity to another unit.
+- On settings-preserving upgrades from these images, the shared keep.d file
+  retains existing S and K startup links for LLDP, NetBird, Travelmate, Avahi
+  and usbmuxd. It can name a service absent from the installed profile. This
+  list records which operator choices to retain, independently of fresh image
+  startup defaults. ZRAM follows the upstream startup policy. The NetBird
+  feature separately retains device state in `/root/.config/netbird/`. Existing
+  installations without these entries may need private provisioning again.
+  Keep backups private and enroll each device separately.
 - **ZRAM** keeps upstream automatic startup on R4 Pro. CI requires kmod-zram
   and the startup link. The [upstream init script](https://github.com/openwrt/openwrt/blob/main/package/system/zram-swap/files/zram.init)
   requests LZO when supported. The reviewed snapshot module included LZO and
@@ -75,6 +78,17 @@ to the WAN firewall zone on the travel unit. Interface names can change.
 Leave priorities and captive portal policy private. The shared image adds no
 WAN client, NAT, DHCP server, automatic failover or modem stack. Private
 provisioning must apply the home AP role before connecting it to a live network.
+
+## Installed overlays
+
+The build verifies the staging digest, sets the configured mode and then checks
+that each resolved overlay is a regular file in the prepared target root with
+the expected SHA256 and mode. It rejects symbolic links in the path. For
+SquashFS, it also extracts the named files from the builder's filesystem payload
+and checks them independently before accepting the candidate. These layers are
+recorded in `build.json` under `inventory.overlay_checks`. The payload check
+applies to SquashFS. Final media checks and artifact digests are recorded
+separately. No overlay transformation exceptions are configured.
 
 ## Configure service policy and image checks
 

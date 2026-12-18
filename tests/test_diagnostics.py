@@ -27,7 +27,8 @@ from scripts import build as cli
         ("root_discovery", None),
         ("capabilities", "check_capabilities"),
         ("external", "check_external"),
-        ("inventory", "check_root"),
+        ("inventory", "verify_inventory"),
+        ("inventory", "overlay_failure"),
         ("media", "validate_media"),
         ("comparison", "compare"),
         ("success", None),
@@ -43,9 +44,15 @@ def test_build_entry_point(root, monkeypatch, capsys, stage, hook):
     output_root = builder / "build_dir/target-test/root-test"
     if stage != "root_discovery":
         (output_root / "etc/init.d").mkdir(parents=True)
-        (output_root / "etc/init.d/lldpd").touch()
+        script = output_root / "etc/init.d/lldpd"
+        script.write_text("#!/bin/sh /etc/rc.common\n")
+        script.chmod(0o755)
     builder.mkdir(exist_ok=True)
     (builder / ".config").touch()
+    if hook == "overlay_failure":
+        overlay = root / "overlays/common/etc/sensitive-test"
+        overlay.parent.mkdir(parents=True)
+        overlay.write_text("sensitive test fixture")
     monkeypatch.chdir(root)
     monkeypatch.setattr(build.platform, "system", lambda: "Linux")
     monkeypatch.setattr(build.platform, "machine", lambda: "x86_64")
@@ -107,7 +114,7 @@ def test_build_entry_point(root, monkeypatch, capsys, stage, hook):
             assert kwargs["token"] == "test-only"
         raise original
 
-    if hook:
+    if hook and hook != "overlay_failure":
         monkeypatch.setattr(build.subprocess if hook == "run" else build, hook, fail)
     raised = []
 
@@ -164,11 +171,13 @@ def test_build_entry_point(root, monkeypatch, capsys, stage, hook):
         }
         assert json.loads((dest / "diff.json").read_text()) == {"baseline": None}
         return
-    if hook:
+    if hook and hook != "overlay_failure":
         assert raised == [original]
     report = json.loads((dest / "validation.json").read_text())
     assert report["passed"] is False and report["stage"] == stage
     assert report["error"] and "sensitive" not in json.dumps(report)
+    if hook == "overlay_failure":
+        assert report["error"] == "Installed overlay verification failed."
     if stage == "external_inputs":
         assert "HTTP 403" in report["error"]
         assert "X-RateLimit-Remaining: 0" in errors

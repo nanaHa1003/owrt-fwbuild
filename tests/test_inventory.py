@@ -4,10 +4,15 @@ from openwrt_builder.inventory import check_capabilities, check_root
 from openwrt_builder.models import Services, Validation
 
 
+def write_init_script(path, mode=0o755):
+    path.write_text("#!/bin/sh /etc/rc.common\n")
+    path.chmod(mode)
+
+
 def test_service_scope(tmp_path):
     services = Services(disabled=["lldpd"])
     (tmp_path / "etc/init.d").mkdir(parents=True)
-    (tmp_path / "etc/init.d/lldpd").touch()
+    write_init_script(tmp_path / "etc/init.d/lldpd")
     check_root(tmp_path, services, Validation())
     (tmp_path / "etc/rc.d").mkdir()
     (tmp_path / "etc/rc.d/S90lldpd").touch()
@@ -68,14 +73,44 @@ def test_absolute_target_alternative(tmp_path):
         check_root(tmp_path, Services(), Validation(required_commands=["lsusb"]))
 
 
-def test_zram_keeps_upstream_startup(tmp_path):
-    (tmp_path / "etc/init.d").mkdir(parents=True)
-    (tmp_path / "etc/init.d/zram").touch()
-    (tmp_path / "etc/rc.d").mkdir()
+@pytest.mark.parametrize(
+    "target, mode, valid",
+    [
+        ("../init.d/zram", 0o755, True),
+        ("/etc/init.d/zram", 0o755, True),
+        ("../init.d/zram", 0o644, False),
+        ("../init.d/zram", None, False),
+        ("../init.d/missing", 0o755, False),
+        ("../init.d/other", 0o755, False),
+        ("../../../outside", 0o755, False),
+        ("S15zram", 0o755, False),
+    ],
+)
+def test_zram_startup_link(tmp_path, target, mode, valid):
+    root = tmp_path / "firmware"
+    init = root / "etc/init.d"
+    init.mkdir(parents=True)
+    write_init_script(init / "other")
+    write_init_script(tmp_path / "outside")
+    if mode is not None:
+        write_init_script(init / "zram", mode)
+    rc = root / "etc/rc.d"
+    rc.mkdir()
+    link = rc / "S15zram"
+    link.symlink_to(target)
+    services = Services(enabled=["zram"])
+    if valid:
+        check_root(root, services, Validation())
+        (rc / "S16zram").symlink_to("../init.d/other")
+        with pytest.raises(ValueError, match="ZRAM"):
+            check_root(root, services, Validation())
+        (rc / "S16zram").unlink()
+        (init / "zram").write_bytes(b"")
     with pytest.raises(ValueError, match="ZRAM"):
-        check_root(tmp_path, Services(enabled=["zram"]), Validation())
-    (tmp_path / "etc/rc.d/S15zram").symlink_to("../init.d/zram")
-    check_root(tmp_path, Services(enabled=["zram"]), Validation())
+        check_root(root, services, Validation())
+
+
+def test_zram_package_is_required():
     with pytest.raises(ValueError, match="kmod-zram"):
         check_capabilities({}, Validation(required_packages=["kmod-zram"]))
 
@@ -114,7 +149,7 @@ def test_zram_keeps_upstream_startup(tmp_path):
 )
 def test_travelmate_global_setting(tmp_path, config, disabled):
     (tmp_path / "etc/init.d").mkdir(parents=True)
-    (tmp_path / "etc/init.d/travelmate").touch()
+    write_init_script(tmp_path / "etc/init.d/travelmate")
     (tmp_path / "etc/config").mkdir()
     (tmp_path / "etc/config/travelmate").write_text(config)
     if disabled:
@@ -145,7 +180,7 @@ def test_travelmate_global_setting(tmp_path, config, disabled):
 def test_target_commands(tmp_path, command, kind):
     root = tmp_path / "root"
     (root / "etc/init.d").mkdir(parents=True)
-    (root / "etc/init.d/netbird").touch()
+    write_init_script(root / "etc/init.d/netbird")
     (root / "usr").mkdir()
     (root / "usr/libexec").mkdir()
     if kind == "parent_escape":

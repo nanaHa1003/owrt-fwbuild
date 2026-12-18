@@ -10,6 +10,7 @@ class Diagnostic(Enum):
     FORBIDDEN_PACKAGE = "Forbidden package present."
     CAPABILITIES = "Missing image capabilities."
     COMMAND = "Missing installed command."
+    OVERLAY = "Installed overlay verification failed."
     DISABLED_SERVICE = "Missing or unexpectedly enabled service."
     FIT_PROPERTY = "Malformed FIT or missing node or property."
     FIT_REFERENCE = "Invalid FIT reference."
