@@ -56,3 +56,21 @@ def renovate_rule():
         return matches[0]
 
     return find
+
+
+@pytest.fixture
+def historical_root(tmp_path):
+    from ruamel.yaml import YAML
+
+    yaml = YAML()
+    files = yaml.load(Path(__file__).parent / "fixtures/historical-inputs.yaml")
+    checkout = tmp_path / "historical"
+    for name, contents in files.items():
+        path = checkout / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if name.startswith("overlays/"):
+            path.write_text(contents)
+            path.chmod(0o644)
+        else:
+            yaml.dump(contents, path)
+    return checkout

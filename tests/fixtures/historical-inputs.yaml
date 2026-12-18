@@ -1,0 +1,215 @@
+# Fixed resolver inputs from ce9d593. These do not follow live package updates.
+config/common.yaml:
+  packages:
+  - luci-ssl
+  - openssh-sftp-server
+  - bash
+  - nano
+  - curl
+  - wget-ssl
+  - jq
+  - rsync
+  - zoneinfo-asia
+  - ip-full
+  - ip-bridge
+  - ethtool-full
+  - tcpdump
+  - iperf3
+  - mtr-json
+  - bind-dig
+  - lldpd
+  - luci-app-lldpd
+  external_packages: [luci-theme-argon, upx]
+  services:
+    disabled: [lldpd]
+  validation:
+    required_commands: [sftp-server]
+    checks: [mbedtls-stream]
+    required_packages:
+    # LuCI HTTPS and the stock SSH server.
+    - luci-light
+    - luci-app-package-manager
+    - px5g-mbedtls
+    - luci-theme-bootstrap
+    - uhttpd
+    - apk-mbedtls
+    - dropbear
+    # Base routing, DHCP and IPv6.
+    - luci-mod-network
+    - luci-app-firewall
+    - luci-proto-ipv6
+    - netifd
+    - firewall4
+    - dnsmasq
+    - odhcp6c
+    - odhcpd-ipv6only
+    # PPPoE.
+    - luci-proto-ppp
+    - ppp
+    - ppp-mod-pppoe
+    - kmod-pppoe
+config/devices/bpi-r4-pro-4e.yaml:
+  name: Banana Pi R4 Pro 4E
+  target: mediatek/filogic
+  profile: bananapi_bpi-r4-pro-4e
+  provisional: true
+  firmware:
+    channel: snapshot
+    filesystem: squashfs
+  features: [monitoring, netbird, core-router, nvme, usb-storage, zram]
+  artifacts:
+  - type: sysupgrade
+    purposes: [upgrade]
+    pattern: '*-squashfs-sysupgrade.itb'
+  - type: sdcard
+    purposes: [install, recovery]
+    pattern: '*-sdcard.img.gz'
+config/devices/cudy-tr3000.yaml:
+  name: Cudy TR3000 (256 MB)
+  target: mediatek/filogic
+  profile: cudy_tr3000-256mb-v1
+  provisional: true
+  build_enabled: true
+  firmware:
+    channel: stable
+    filesystem: squashfs
+  features: [monitoring, netbird, wifi-full, travel-router, usb-tethering,
+      usb-storage]
+  artifacts:
+  - type: sysupgrade
+    purposes: [upgrade]
+    pattern: '*-squashfs-sysupgrade.bin'
+  validation:
+    required_packages: [kmod-mt7915e]
+config/devices/gl-mt6000.yaml:
+  name: GL.iNet GL-MT6000
+  target: mediatek/filogic
+  profile: glinet_gl-mt6000
+  provisional: true
+  firmware:
+    channel: stable
+    filesystem: squashfs
+  features: [monitoring, netbird, wifi-full]
+  artifacts:
+  - type: sysupgrade
+    purposes: [upgrade]
+    pattern: '*-squashfs-sysupgrade.bin'
+  - type: factory
+    purposes: [install]
+    pattern: '*-squashfs-factory.bin'
+  validation:
+    required_packages: [kmod-mt7915e]
+config/devices/rock-pi-e.yaml:
+  name: Radxa ROCK Pi E v1.2.1
+  target: rockchip/armv8
+  profile: radxa_rock-pi-e
+  provisional: true
+  build_enabled: true
+  firmware:
+    channel: stable
+    filesystem: squashfs
+  features: [monitoring, netbird]
+  artifacts:
+  - type: sysupgrade
+    purposes: [upgrade, install, recovery]
+    pattern: '*-squashfs-sysupgrade.img.gz'
+config/external/luci-theme-argon.yaml:
+  kind: apk
+  repository: jerrykuku/luci-theme-argon
+  tag: v3.2.2
+  asset: luci-theme-argon-3.2.2-r1.apk
+  sha256: acd55dc750842c408e707972c5bf5d7680122898f1a03028eecd95f169478dbc
+  architecture: noarch
+  version: 3.2.2-r1
+  destination: packages
+config/external/upx.yaml:
+  kind: executable
+  repository: upx/upx
+  tag: v5.3.1
+  asset: upx-5.3.1-arm64_linux.tar.xz
+  sha256: e227cff8f0458b9754c9fa8747d094237b34be0ad5466d6fc89d7cee542963a8
+  architecture: aarch64
+  member: upx-5.3.1-arm64_linux/upx
+  destination: /usr/bin/upx
+  mode: '0755'
+  executable_sha256:
+    d07ae3136e54eb25c5681e78a3bc206d7858570338dec8e741149f983663b7de
+config/features/core-router.yaml:
+  packages: [devlink, avahi-nodbus-daemon]
+  services:
+    disabled: [avahi-daemon]
+config/features/monitoring.yaml:
+  packages: [htop, lsof, strace]
+config/features/netbird.yaml:
+  packages: [netbird]
+  services:
+    disabled: [netbird]
+  validation:
+    required_packages: [kmod-wireguard]
+    required_commands: [netbird]
+config/features/nvme.yaml:
+  packages: [kmod-nvme, nvme-cli, block-mount, kmod-fs-ext4, e2fsprogs, lsblk,
+      gdisk, smartmontools]
+config/features/travel-router.yaml:
+  packages: [travelmate, luci-app-travelmate]
+  services:
+    disabled: [travelmate]
+  validation:
+    checks: [travelmate-disabled]
+config/features/usb-storage.yaml:
+  packages:
+  - block-mount
+  - kmod-usb-storage
+  - kmod-usb-storage-uas
+  - kmod-fs-ext4
+  - kmod-fs-exfat
+  - e2fsprogs
+  - lsblk
+  - smartmontools
+config/features/usb-tethering.yaml:
+  packages:
+  - kmod-usb-net-rndis
+  - kmod-usb-net-cdc-ether
+  - kmod-usb-net-cdc-ncm
+  - kmod-usb-net-ipheth
+  - usbmuxd
+  - libimobiledevice-utils
+  - usbutils
+  services:
+    disabled: [usbmuxd]
+  validation:
+    required_commands: [idevicepair, lsusb]
+config/features/wifi-full.yaml:
+  packages: [-wpad-basic-mbedtls, wpad-mbedtls]
+  validation:
+    required_packages: [hostapd-common]
+    checks: [full-wpad]
+config/features/zram.yaml:
+  packages: [zram-swap]
+  services:
+    enabled: [zram]
+  validation:
+    required_packages: [kmod-zram]
+config/upstream.yaml:
+  stable:
+    version: 25.12.6
+    base_url: https://downloads.openwrt.org/releases
+  snapshot:
+    base_url: https://downloads.openwrt.org/snapshots
+overlays/common/lib/upgrade/keep.d/optional-services: |
+  # Keep explicit enablement on configuration-preserving sysupgrades.
+  /etc/rc.d/[SK][0-9][0-9]lldpd
+  /etc/rc.d/[SK][0-9][0-9]netbird
+  /etc/rc.d/[SK][0-9][0-9]travelmate
+  /etc/rc.d/[SK][0-9][0-9]avahi-daemon
+  /etc/rc.d/[SK][0-9][0-9]usbmuxd
+overlays/features/netbird/lib/upgrade/keep.d/netbird: |
+  /root/.config/netbird/
+overlays/features/usb-tethering/etc/hotplug.d/usb/40-usbmuxd: |
+  # Avoid the upstream unconditional reset and restart on an unpaired phone.
+  # The provisioned daemon handles USB enumeration. Never configure a WAN here.
+  if [ "$ACTION" = bind ] && [ -d "/sys$DEVPATH/net" ] &&
+      [ "$(basename "$(readlink "/sys$DEVPATH/driver")")" = ipheth ] &&
+      /etc/init.d/usbmuxd enabled && ! /etc/init.d/usbmuxd running; then
+      /etc/init.d/usbmuxd start
+  fi
