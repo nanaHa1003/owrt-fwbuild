@@ -94,3 +94,47 @@ def test_highest_impact_wins(tmp_path, paths, project, expected):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("# Fixture\n")
     assert change_scope(head, base, project_scope(head, base)) == expected
+
+
+def test_overlay_verifier_wiring_is_validation_only(root, historical_root):
+    from ruamel.yaml import YAML
+
+    from openwrt_builder.planning import plan
+
+    yaml = YAML()
+    head = historical_root
+    for path in (head / "config/devices").glob("*.yaml"):
+        data = yaml.load(path)
+        if data["firmware"]["channel"] == "stable":
+            data["provisional"] = False
+            yaml.dump(data, path)
+
+    base = root / "base"
+    from shutil import copytree
+
+    copytree(head, base)
+    module = "src/openwrt_builder/build.py"
+    current = (Path(__file__).resolve().parents[1] / module).read_text()
+    previous = current.replace(
+        "from .inventory import check_capabilities, verify_inventory",
+        "from .inventory import check_capabilities, check_root",
+    ).replace(
+        "inventory = verify_inventory(root, builder, inputs)",
+        "inventory = check_root(root, inputs.services, inputs.validation)",
+    )
+    assert previous != current
+    for checkout, source in ((head, current), (base, previous)):
+        path = checkout / module
+        path.parent.mkdir(parents=True)
+        path.write_text(source)
+    options = dict(base=base, event="push", main=True, enabled=True)
+    result = plan(head, **options)
+    assert result["change_scope"] == "validation"
+    assert len(result["matrix"]["include"]) == 3
+    assert result["release"]["members"] == []
+    changed = current.replace('"DISABLED_SERVICES="', '"DISABLED_SERVICES=example "')
+    assert changed != current
+    (head / module).write_text(changed)
+    result = plan(head, **options)
+    assert result["change_scope"] == "image"
+    assert len(result["release"]["members"]) == 3

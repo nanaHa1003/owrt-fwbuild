@@ -15,9 +15,9 @@ SNAPSHOT = "bpi-r4-pro-4e"
 STABLE = ["cudy-tr3000", "gl-mt6000", "rock-pi-e"]
 
 
-def test_resolved_firmware_baseline():
+def test_resolved_firmware_baseline(historical_root):
     expected = YAML(typ="safe").load(Path(__file__).parent / "fixtures/resolved-baseline.yaml")
-    config = resolve(REPO)
+    config = resolve(historical_root)
     version = expected["stable_version"]
     assert config.upstream.stable.version == version
     assert config.devices.keys() == expected["devices"].keys()
@@ -68,91 +68,113 @@ def test_resolved_firmware_baseline():
         )
 
 
+def assert_builders(result, config):
+    version = config.upstream.stable.version
+    targets = {
+        config.resolved_devices[row["device"]].target for row in result["matrix"]["include"]
+    }
+    assert {builder["builder"] for builder in result["builders"]["include"]} == {
+        f"{version}-{target.replace('/', '-')}" for target in targets
+    }
+
+
+def test_live_configuration_selects_enabled_stable_candidates():
+    config = resolve(REPO)
+    result = plan(REPO, event="pull_request", main=True, enabled=True)
+    stable = sorted(
+        key
+        for key, device in config.resolved_devices.items()
+        if device.build_enabled and device.firmware.channel == "stable"
+    )
+    snapshots = sorted(
+        key
+        for key, device in config.resolved_devices.items()
+        if device.build_enabled and device.firmware.channel == "snapshot"
+    )
+    assert [row["device"] for row in result["matrix"]["include"]] == stable
+    assert all(not row["publish"] for row in result["matrix"]["include"])
+    assert result["manual_snapshots"] == snapshots
+    assert result["release"]["members"] == []
+    assert_builders(result, config)
+
+
+def update_yaml(path, change):
+    yaml = YAML()
+    data = yaml.load(path)
+    change(data)
+    yaml.dump(data, path)
+    assert yaml.load(path) == data
+
+
+def update_pin(pin):
+    from hashlib import sha256
+
+    major, minor, patch = map(int, pin["tag"][1:].split("."))
+    old = pin["tag"][1:]
+    version = f"{major}.{minor}.{patch + 1}"
+    pin["tag"] = "v" + version
+    for field in ("asset", "member"):
+        pin[field] = pin[field].replace(old, version)
+    pin["sha256"] = sha256(b"reviewed archive fixture").hexdigest()
+    pin["executable_sha256"] = sha256(b"reviewed executable fixture").hexdigest()
+
+
 @pytest.mark.parametrize("eligible", [False, True], ids=["provisional", "eligible"])
 @pytest.mark.parametrize(
-    ("path", "before", "after", "incremental", "manual", "release", "scope"),
+    "case,incremental,manual,release,scope",
     [
-        ("config/common.yaml", "  - nano", "  - vim", STABLE, [SNAPSHOT], True, "none"),
-        (
-            "config/features/wifi-full.yaml",
-            "wpad-mbedtls]",
-            "wpad-mbedtls, htop-test]",
-            STABLE[:2],
-            [],
-            True,
-            "none",
-        ),
-        (
-            "config/devices/gl-mt6000.yaml",
-            "",
-            "packages: [htop-test]\n",
-            ["gl-mt6000"],
-            [],
-            True,
-            "none",
-        ),
-        ("config/external/upx.yaml", "e227cff8", "ffffffff", STABLE, [SNAPSHOT], True, "none"),
-        (
-            "overlays/features/usb-tethering/etc/hotplug.d/usb/40-usbmuxd",
-            "",
-            "# Validation fixture\n",
-            ["cudy-tr3000"],
-            [],
-            True,
-            "none",
-        ),
-        (
-            "src/openwrt_builder/validation.py",
-            "",
-            "# Inspection\n",
-            STABLE,
-            [SNAPSHOT],
-            False,
-            "validation",
-        ),
-        (
-            "src/openwrt_builder/inventory.py",
-            "",
-            "# Inventory inspection\n",
-            STABLE,
-            [SNAPSHOT],
-            False,
-            "validation",
-        ),
-        (
-            "src/openwrt_builder/policy.py",
-            "",
-            "# Service inputs\n",
-            STABLE,
-            [SNAPSHOT],
-            True,
-            "image",
-        ),
-        ("scripts/build.py", "", "# Build inputs\n", STABLE, [SNAPSHOT], True, "image"),
-        ("src/openwrt_builder/publication.py", "", "# Release-only\n", [], [], False, "none"),
-        ("README.md", "", "# Documentation\n", [], [], False, "none"),
+        ("common", STABLE, [SNAPSHOT], True, "none"),
+        ("common-overlay", STABLE, [SNAPSHOT], True, "none"),
+        ("wifi", STABLE[:2], [], True, "none"),
+        ("device", ["gl-mt6000"], [], True, "none"),
+        ("external", STABLE, [SNAPSHOT], True, "none"),
+        ("feature-overlay", ["cudy-tr3000"], [], True, "none"),
+        ("src/openwrt_builder/validation.py", STABLE, [SNAPSHOT], False, "validation"),
+        ("src/openwrt_builder/inventory.py", STABLE, [SNAPSHOT], False, "validation"),
+        ("src/openwrt_builder/policy.py", STABLE, [SNAPSHOT], True, "image"),
+        ("scripts/build.py", STABLE, [SNAPSHOT], True, "image"),
+        ("src/openwrt_builder/publication.py", [], [], False, "none"),
+        ("README.md", [], [], False, "none"),
     ],
 )
 def test_change_impact_baseline(
-    tmp_path, path, before, after, incremental, manual, release, scope, eligible
+    tmp_path, historical_root, case, incremental, manual, release, scope, eligible
 ):
-    head = tmp_path / "head"
-    for folder in ("config", "overlays"):
-        copytree(REPO / folder, head / folder)
-    source = head / path
-    if not source.exists():
-        source.parent.mkdir(parents=True, exist_ok=True)
-        source.write_bytes((REPO / path).read_bytes())
+    head = historical_root
     if eligible:
         for device in STABLE:
-            config = head / "config/devices" / f"{device}.yaml"
-            config.write_text(
-                config.read_text().replace("provisional: true", "provisional: false")
+            update_yaml(
+                head / "config/devices" / f"{device}.yaml",
+                lambda data: data.update(provisional=False),
             )
     base = copytree(head, tmp_path / "base")
-    original = source.read_text()
-    assert before in original
-    source.write_text(original.replace(before, after, 1) if before else original + after)
+    if case == "common":
+        update_yaml(
+            head / "config/common.yaml", lambda data: data["packages"].append("fixture")
+        )
+    elif case == "wifi":
+        update_yaml(
+            head / "config/features/wifi-full.yaml",
+            lambda data: data["packages"].extend(["-iw", "iw-full"]),
+        )
+    elif case == "device":
+        update_yaml(
+            head / "config/devices/gl-mt6000.yaml",
+            lambda data: data.setdefault("packages", []).append("fixture"),
+        )
+    elif case == "external":
+        update_yaml(head / "config/external/upx.yaml", update_pin)
+    else:
+        paths = {
+            "feature-overlay": "overlays/features/usb-tethering/etc/hotplug.d/usb/40-usbmuxd",
+            "common-overlay": "overlays/common/lib/upgrade/keep.d/optional-services",
+        }
+        path = head / paths.get(case, case)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("a") as out:
+            out.write("\n# Test change\n")
+
+    config = resolve(head)
     for event in ("pull_request", "push"):
         members = STABLE if event == "push" and eligible and release else []
         result = plan(head, base=base, event=event, main=True, enabled=True)
@@ -167,7 +189,17 @@ def test_change_impact_baseline(
         assert [row["device"] for row in rows] == expected
         assert [row["device"] for row in rows if row["publish"]] == members
         assert all(not row["migration"] and row["channel"] == "stable" for row in rows)
-        assert {builder["builder"] for builder in result["builders"]["include"]} == {
-            "25.12.6-rockchip-armv8" if key == "rock-pi-e" else "25.12.6-mediatek-filogic"
-            for key in expected
-        }
+        assert_builders(result, config)
+
+
+def test_flow_and_block_config_have_same_plan(tmp_path, historical_root):
+    base = copytree(historical_root, tmp_path / "base")
+    yaml = YAML(typ="safe")
+    yaml.default_flow_style = False
+    for path in (historical_root / "config").rglob("*.yaml"):
+        data = yaml.load(path)
+        yaml.dump(data, path)
+    result = plan(historical_root, base=base, event="push", main=True, enabled=True)
+    assert result["matrix"]["include"] == []
+    assert result["release"]["members"] == []
+    assert resolve(historical_root) == resolve(base)

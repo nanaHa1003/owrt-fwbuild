@@ -4,6 +4,7 @@ import sys
 from shutil import copytree
 
 import pytest
+from ruamel.yaml import YAML
 
 from openwrt_builder.planning import plan
 
@@ -269,12 +270,15 @@ def test_project_parse_failure(root, verified):
 @pytest.mark.parametrize("flag", ["promotion", "artifact"])
 def test_policy_only_changes(root, verified, flag):
     name = "config/devices/gl-mt6000.yaml"
+    yaml = YAML()
+    path = (verified if flag == "promotion" else root) / name
+    data = yaml.load(path)
     if flag == "promotion":
-        path = verified / name
-        path.write_text(path.read_text().replace("provisional: false", "provisional: true"))
+        data["provisional"] = True
     else:
-        path = root / name
-        path.write_text(path.read_text().replace("sysupgrade.bin", "sysupgrade.itb"))
+        data["artifacts"][0]["pattern"] = "*-squashfs-sysupgrade.itb"
+    yaml.dump(data, path)
+    assert yaml.load(path) == data
     result = plan(root, base=verified, main=True, enabled=True, event="push")
     assert selected(result) == ["gl-mt6000"]
     assert not result["release"]["members"]

@@ -1,4 +1,3 @@
-from pathlib import Path
 from shutil import copytree
 
 import pytest
@@ -75,17 +74,18 @@ def test_policy_only_planning(root, policy, release):
 
 
 @pytest.mark.parametrize("eligible", [False, True])
-def test_legacy_checkout_matches_migrated_build_inputs(tmp_path, eligible):
-    repo = Path(__file__).resolve().parents[1]
+def test_legacy_checkout_matches_migrated_build_inputs(tmp_path, historical_root, eligible):
     base = tmp_path / "base"
-    head = tmp_path / "head"
-    for name in ("config", "overlays"):
-        copytree(repo / name, head / name)
+    head = historical_root
+    yaml = YAML(typ="safe")
     stable = ["cudy-tr3000", "gl-mt6000", "rock-pi-e"]
     if eligible:
         for device in stable:
             path = head / "config/devices" / f"{device}.yaml"
-            path.write_text(path.read_text().replace("provisional: true", "provisional: false"))
+            data = yaml.load(path)
+            data["provisional"] = False
+            yaml.dump(data, path)
+            assert yaml.load(path)["provisional"] is False
     copytree(head, base)
     yaml = YAML(typ="safe")
     for path in (base / "config").rglob("*.yaml"):
