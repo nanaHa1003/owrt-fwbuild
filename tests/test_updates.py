@@ -8,7 +8,7 @@ from shutil import copytree
 import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-from openwrt_builder import planning, upstream
+from openwrt_builder import planning, stable_support, upstream
 from openwrt_builder.config import resolve
 
 R4 = "bpi-r4-pro-4e"
@@ -93,7 +93,7 @@ def test_verified_update(root, previous, monkeypatch, before, after):
             {"profiles.json": index, "sha256sums": sums, "sha256sums.sig": sig}[path.name]
         )
 
-    monkeypatch.setattr(planning, "download", download)
+    monkeypatch.setattr(stable_support, "download", download)
     monkeypatch.setattr(upstream, "download", download)
     result = planning.plan(root, base=previous, verify_update=True)
     jobs = {item["device"]: item for item in result["matrix"]["include"]}
@@ -101,7 +101,14 @@ def test_verified_update(root, previous, monkeypatch, before, after):
     assert all(job["channel"] == "stable" for job in jobs.values())
     assert (R4 in jobs) == (after and not before)
     if R4 in jobs:
-        assert jobs[R4]["migration"]
+        assert jobs[R4]["migration"] is True
+        assert jobs[R4]["publish"] is jobs[R4]["release_eligible"] is False
+        assert result["reasons"][R4] == "new_stable_support"
+        assert result["manual_snapshots"] == [R4]
+        assert result["release"]["excluded"][R4] == "migration"
+        assert result["stable_support"][R4] == "supported"
+        assert jobs[R4]["builder"] == "26.03.10-test-target"
+        assert len(result["builders"]["include"]) == 1
         inputs = current.build_inputs(R4, jobs[R4]["channel"], manual=False)
         assert inputs.firmware.channel == "stable"
     assert current.devices[R4]["firmware"]["channel"] == "snapshot"
@@ -112,7 +119,7 @@ def test_verified_update(root, previous, monkeypatch, before, after):
 
 def test_unpublished_release(root, previous, monkeypatch):
     set_version(root, "26.01.0")
-    monkeypatch.setattr(planning, "download", lambda url, path: path.write_text("{}"))
+    monkeypatch.setattr(stable_support, "download", lambda url, path: path.write_text("{}"))
     with pytest.raises(ValueError, match="current stable"):
         planning.plan(root, base=previous, verify_update=True)
 
