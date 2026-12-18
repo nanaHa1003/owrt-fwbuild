@@ -86,9 +86,9 @@ class Services(Model):
 class Validation(Model):
     required_packages: list[InstalledName] = Field(default_factory=list)
     required_commands: list[InstalledName] = Field(default_factory=list)
-    checks: list[Literal["mbedtls-stream", "full-wpad", "travelmate-disabled"]] = Field(
-        default_factory=list
-    )
+    checks: list[
+        Literal["mbedtls-stream", "full-wpad", "travelmate-disabled", "sqm-disabled"]
+    ] = Field(default_factory=list)
 
 
 class Layer(Model):

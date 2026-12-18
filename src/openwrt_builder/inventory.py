@@ -77,18 +77,22 @@ def executable_file(path: Path | None) -> bool:
     return stat.S_ISREG(info.st_mode) and info.st_size > 0 and bool(info.st_mode & 0o111)
 
 
-def check_travelmate(config: str) -> None:
-    """Accept only an unambiguous disabled setting in the named global section."""
-    in_global = seen_global = False
-    settings = []
+def uci_directives(config: str, service: str):
     for line in config.splitlines():
         lexer = shlex.shlex(line, posix=True, punctuation_chars=";")
         lexer.whitespace_split = True
         tokens = list(lexer)
-        if ";" in tokens:
-            raise ValueError("Expected one Travelmate directive per line")
-        if not tokens:
-            continue
+        if any(set(token) == {";"} for token in tokens):
+            raise ValueError(f"Expected one {service} directive per line")
+        if tokens:
+            yield tokens
+
+
+def check_travelmate(config: str) -> None:
+    """Accept only an unambiguous disabled setting in the named global section."""
+    in_global = seen_global = False
+    settings = []
+    for tokens in uci_directives(config, "Travelmate"):
         if tokens[0] == "config":
             in_global = tokens[2:] == ["global"]
             if in_global:
@@ -99,6 +103,21 @@ def check_travelmate(config: str) -> None:
             settings.append(tokens)
     if settings != [["option", "trm_enabled", "0"]]:
         raise ValueError("Travelmate must have exactly one disabled global setting")
+
+
+def check_sqm(config: str) -> None:
+    """Verify the shipped SQM queues with no active or ambiguous setting."""
+    queues: list[list[list[str]]] = []
+    queue = None
+    for tokens in uci_directives(config, "SQM"):
+        if tokens[0] == "config":
+            queue = [] if tokens[1:2] == ["queue"] else None
+            if queue is not None:
+                queues.append(queue)
+        elif queue is not None and tokens[1:2] == ["enabled"]:
+            queue.append(tokens)
+    if not queues or any(queue != [["option", "enabled", "0"]] for queue in queues):
+        raise ValueError("Every shipped SQM queue must have exactly one disabled setting")
 
 
 def check_root(root: Path, services: Services, validation: Validation) -> dict:
@@ -141,6 +160,11 @@ def check_root(root: Path, services: Services, validation: Validation) -> dict:
             raise ValidationFailure(Diagnostic.COMMAND, f"Missing installed command: {command}")
     if "travelmate-disabled" in validation.checks:
         check_travelmate((root / "etc/config/travelmate").read_text())
+    if "sqm-disabled" in validation.checks:
+        config = root / "etc/config/sqm"
+        if resolve_target(root, config, follow_links=False) != config or not config.is_file():
+            raise ValueError("Missing or unsafe SQM configuration")
+        check_sqm(config.read_text())
     return {
         "disabled_services": services.disabled,
         # Preserve the order of the historical inventory report.

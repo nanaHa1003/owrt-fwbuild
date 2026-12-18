@@ -3,6 +3,7 @@ packages:
   - openssh-sftp-server
   - bash
   - nano
+  - tmux
   - curl
   - wget-ssl
   - jq
@@ -17,11 +18,17 @@ packages:
   - bind-dig
   - lldpd
   - luci-app-lldpd
+  - bmon
+  - iftop
+  - conntrack
+  - usbutils
+  - lm-sensors
+  - lsblk
 external_packages: [luci-theme-argon, upx]
 services:
-  disabled: [lldpd]
+  disabled: [lldpd, lm-sensors]
 validation:
-  required_commands: [sftp-server]
+  required_commands: [sftp-server, tmux, bmon, iftop, conntrack, lsusb, sensors, lsblk]
   checks: [mbedtls-stream]
   required_packages:
     # LuCI HTTPS and the stock SSH server.

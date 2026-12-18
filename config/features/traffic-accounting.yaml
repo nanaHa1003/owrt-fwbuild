@@ -1,0 +1,6 @@
+packages: [luci-app-nlbwmon]
+services:
+  disabled: [nlbwmon]
+validation:
+  required_packages: [nlbwmon]
+  required_commands: [nlbw]

@@ -1,0 +1,4 @@
+packages: [wireguard-tools, luci-proto-wireguard]
+validation:
+  required_packages: [kmod-wireguard]
+  required_commands: [wg]

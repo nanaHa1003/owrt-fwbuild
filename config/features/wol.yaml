@@ -1,0 +1,4 @@
+packages: [luci-app-wol]
+validation:
+  required_packages: [etherwake]
+  required_commands: [etherwake]

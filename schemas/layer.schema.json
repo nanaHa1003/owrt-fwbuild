@@ -31,7 +31,8 @@
             "enum": [
               "mbedtls-stream",
               "full-wpad",
-              "travelmate-disabled"
+              "travelmate-disabled",
+              "sqm-disabled"
             ],
             "type": "string"
           },

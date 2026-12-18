@@ -10,16 +10,17 @@ python scripts/validate_config.py | jq '.devices | map_values({packages, externa
 ## Official packages
 
 Every device uses [common](../config/common.yaml), [monitoring](../config/features/monitoring.yaml)
-and [netbird](../config/features/netbird.yaml). The 22 shared requests include LuCI HTTPS,
-the OpenSSH SFTP helper for Dropbear, Bash, nano, local diagnostic tools, LLDP and NetBird. The login
-shell stays unchanged. Dropbear remains the SSH daemon. There is no monitoring backend.
+and [netbird](../config/features/netbird.yaml). The 29 shared requests include LuCI HTTPS,
+the OpenSSH SFTP helper for Dropbear, Bash, nano, tmux, local network and hardware
+diagnostic tools, LLDP and NetBird. The login shell stays unchanged. Dropbear
+remains the SSH daemon. There is no monitoring backend.
 
 | Profile | Additional [features](../config/features) | Official additions | Explicit removal |
 | --- | --- | ---: | --- |
-| GL-MT6000 | wifi-full | 23 | wpad-basic-mbedtls |
-| Cudy TR3000 256 MB | wifi-full, travel-router, usb-tethering, usb-storage | 40 | wpad-basic-mbedtls |
-| BPi R4 Pro 4E | core-router, nvme, usb-storage, zram | 36 | None |
-| ROCK Pi E | None | 22 | None |
+| GL-MT6000 | wifi-full, mmc | 32 | wpad-basic-mbedtls, iw |
+| Cudy TR3000 256 MB | wifi-full, travel-router, usb-tethering, usb-storage, wireguard, traffic-accounting | 49 | wpad-basic-mbedtls, iw |
+| BPi R4 Pro 4E | core-router, nvme, usb-storage, zram, mmc, wireguard, traffic-accounting, sqm, wol | 49 | None |
+| ROCK Pi E | mmc, wireguard, wol | 33 | None |
 
 Counts exclude the two external inputs and count shared requests only once.
 R4 Pro keeps upstream radio defaults and one upgrade ITB. Snapshots remain manual.
@@ -31,7 +32,9 @@ provider, apk-mbedtls, PPPoE including kmod-pppoe, firewall4, netifd, DHCP, DNS,
 IPv6 and WireGuard. The [25.12.6 kernel defaults](https://github.com/openwrt/openwrt/blob/v25.12.6/target/linux/generic/config-6.12)
 set `CONFIG_VLAN_8021Q=y` and `CONFIG_BRIDGE_VLAN_FILTERING=y`. Neither Filogic
 nor Rockchip armv8 overrides them. Full Wi-Fi uses one wpad-mbedtls with matching
-hostapd-common and the MediaTek driver. OpenSSL dependencies can coexist with it.
+hostapd-common and the MediaTek driver. CI also checks the installed `iw`
+command and requires the `iw-full` APK in place of the reduced `iw` provider.
+OpenSSL dependencies can coexist with the mbedTLS packages.
 
 ## First boot and upgrades
 
@@ -43,14 +46,23 @@ hostapd-common and the MediaTek driver. OpenSSL dependencies can coexist with it
   [10_disable_services file](https://github.com/openwrt/openwrt/blob/v25.12.6/package/base-files/files/sbin/sysupgrade).
   OpenWrt [removes applied scripts after the loop](https://github.com/openwrt/openwrt/blob/v25.12.6/package/base-files/files/etc/init.d/boot).
   A custom restore without that marker can be treated as a clean install.
-- **LLDP, NetBird, Travelmate, Avahi and usbmuxd** are disabled where installed
+- **LLDP, lm-sensors, NetBird, Travelmate, Avahi, usbmuxd, nlbwmon and SQM** are disabled where installed
   using ImageBuilder's `DISABLED_SERVICES`. CI checks their startup links and
   Travelmate's disabled setting. The USB hook starts usbmuxd only when enabled.
   Leave LLDP off on untrusted links. There is no cross-VLAN mDNS reflection,
   NetBird enrollment, DNS override, routing policy or forwarding rule here.
+- **Sensors** remain available through the `sensors` command. Thermal control
+  stays with the kernel.
+- **SQM** retains the upstream sample queue with CAKE and `piece_of_cake.qos`.
+  CI requires the shipped queues to be disabled. Upstream interface hotplug
+  requires an enabled startup service before starting a queue on an interface
+  up event. Its interface down handling only stops queues. Configure interfaces
+  and rates privately and test under load. Hardware offload settings are unchanged.
+- **WireGuard**, where requested directly, supplies `wg` and the LuCI protocol
+  UI. It has no configured tunnel and is independent of NetBird.
 - On settings-preserving upgrades from these images, the shared keep.d file
-  retains existing S and K startup links for LLDP, NetBird, Travelmate, Avahi
-  and usbmuxd. It can name a service absent from the installed profile. This
+  retains existing S and K startup links for the disabled services named above.
+  It can name a service absent from the installed profile. This
   list records which operator choices to retain, independently of fresh image
   startup defaults. ZRAM follows the upstream startup policy. The NetBird
   feature separately retains device state in `/root/.config/netbird/`. Existing
@@ -89,6 +101,11 @@ and checks them independently before accepting the candidate. These layers are
 recorded in `build.json` under `inventory.overlay_checks`. The payload check
 applies to SquashFS. Final media checks and artifact digests are recorded
 separately. No overlay transformation exceptions are configured.
+
+The common overlay adds the [Ghostty terminal definition](terminfo/README.md)
+for SSH clients that send `TERM=xterm-ghostty`. The terminal database entry
+is checked in the prepared root and SquashFS payload along with the service
+retention rules and feature overlays.
 
 ## Configure service policy and image checks
 
