@@ -96,13 +96,13 @@ def test_wrong_target(root, catalog):
         stage_external(pins, root, root / "files", "x86_64")
 
 
-def archive_fixture(data, kind):
+def archive_fixture(data, kind, member_name="bin/upx"):
     import io
     import tarfile
 
     buf = io.BytesIO()
     with tarfile.open(fileobj=buf, mode="w:xz") as archive:
-        member = tarfile.TarInfo("../upx" if kind == "escape" else "bin/upx")
+        member = tarfile.TarInfo("../upx" if kind == "escape" else member_name)
         member.mode = 0o644 if kind == "mode" else 0o755
         member.size = len(data)
         if kind == "link":
@@ -120,7 +120,7 @@ def archive_fixture(data, kind):
 def test_tool_archive(kind):
     import struct
 
-    from openwrt_builder.external import extract_tool
+    from openwrt_builder.upx import extract_tool
 
     data = bytearray(120)
     data[:7] = b"\x7fELF\x02\x01\x01"
@@ -142,7 +142,7 @@ def apk_fixture(name="luci-theme-argon", arch="noarch", deps=None):
     import struct
     import zlib
 
-    from openwrt_builder.external import DEPENDENCIES
+    from openwrt_builder.argon import DEPENDENCIES
 
     block = bytearray(8)
 
@@ -167,7 +167,7 @@ def apk_fixture(name="luci-theme-argon", arch="noarch", deps=None):
 
 
 def test_apk_metadata():
-    from openwrt_builder.external import inspect_theme
+    from openwrt_builder.argon import inspect_theme
 
     assert inspect_theme(apk_fixture())[0] == "1.2.3-r1"
     for data in (
@@ -199,6 +199,7 @@ def test_release_evidence(monkeypatch, issue):
     import json
 
     from openwrt_builder import external as ex
+    from openwrt_builder import github_assets
 
     data = apk_fixture()
     digest = hashlib.sha256(data).hexdigest()
@@ -236,7 +237,7 @@ def test_release_evidence(monkeypatch, issue):
     if issue == "filename":
         asset["name"] = "luci-theme-argon-0.1.0-r1.apk"
     monkeypatch.setattr(
-        ex,
+        github_assets,
         "read",
         lambda url, **kwargs: json.dumps(release).encode() if "api.github.com" in url else data,
     )
@@ -265,7 +266,7 @@ def test_renovate_matches(name, renovate_rule):
 
 
 def test_apk_file_collision(tmp_path):
-    from openwrt_builder.external import inspect_theme
+    from openwrt_builder.argon import inspect_theme
 
     inspect_theme(apk_fixture(), tmp_path)
     (tmp_path / "etc").mkdir()
@@ -278,7 +279,7 @@ def test_apk_file_collision(tmp_path):
 def test_argon_default(tmp_path, upgrade):
     import subprocess
 
-    from openwrt_builder.external import DEFAULT, PRESERVE
+    from openwrt_builder.argon import DEFAULT, PRESERVE
 
     marker = tmp_path / "10_disable_services"
     if upgrade:
@@ -316,7 +317,7 @@ def test_release_token_is_scoped_to_initial_metadata_request(monkeypatch):
     from io import BytesIO
     from urllib.request import HTTPRedirectHandler
 
-    from openwrt_builder import external
+    from openwrt_builder import github_assets
 
     requests = []
 
@@ -324,13 +325,13 @@ def test_release_token_is_scoped_to_initial_metadata_request(monkeypatch):
         requests.append(request)
         return BytesIO(b"fixture")
 
-    monkeypatch.setattr(external, "urlopen", capture)
+    monkeypatch.setattr(github_assets, "urlopen", capture)
     api = "https://api.github.com/repos/upx/upx/releases/tags/v1.2.3"
     asset = "https://github.com/upx/upx/releases/download/v1.2.3/tool"
-    external.read(api, token="test-only")
-    external.read(api)
-    external.read(asset, token="test-only")
-    external.read("https://api.github.com.example.org/repos/demo", token="test-only")
+    github_assets.read(api, token="test-only")
+    github_assets.read(api)
+    github_assets.read(asset, token="test-only")
+    github_assets.read("https://api.github.com.example.org/repos/demo", token="test-only")
     first = requests[0]
     assert first.get_header("Authorization") == "Bearer test-only"
     redirect = HTTPRedirectHandler().redirect_request(first, None, 302, "", {}, asset)
@@ -342,7 +343,7 @@ def test_release_token_is_scoped_to_initial_metadata_request(monkeypatch):
 def test_quota_diagnostics_exclude_credentials(root, catalog, monkeypatch, status, token):
     from urllib.error import HTTPError
 
-    from openwrt_builder import external
+    from openwrt_builder import external, github_assets
     from openwrt_builder.config import load
     from openwrt_builder.models import External
 
@@ -365,7 +366,7 @@ def test_quota_diagnostics_exclude_credentials(root, catalog, monkeypatch, statu
         assert kwargs["token"] == token
         raise error
 
-    monkeypatch.setattr(external, "read", reject)
+    monkeypatch.setattr(github_assets, "read", reject)
     with pytest.raises(HTTPError) as caught:
         external.verified_asset(pin, token=token)
     assert caught.value is error
@@ -375,4 +376,142 @@ def test_quota_diagnostics_exclude_credentials(root, catalog, monkeypatch, statu
         "X-RateLimit-Remaining: 0",
         "X-RateLimit-Reset: 12345",
         "Retry-After: 90",
+    ]
+
+
+@pytest.mark.parametrize(
+    "problem",
+    ["", "archive-digest", "executable-digest", "squashfs-digest", "mode", "dependency"],
+)
+def test_external_package_pipeline(tmp_path, monkeypatch, problem):
+    import hashlib
+    import json
+    import struct
+    import subprocess
+
+    from openwrt_builder import argon, external, github_assets
+    from openwrt_builder.models import Theme, Tool
+
+    binary = bytearray(120)
+    binary[:7] = b"\x7fELF\x02\x01\x01"
+    struct.pack_into("<HH", binary, 16, 2, 183)
+    struct.pack_into("<Q", binary, 32, 64)
+    struct.pack_into("<HH", binary, 54, 56, 1)
+    struct.pack_into("<I", binary, 64, 1)
+    member = "upx-1.2.3-arm64_linux/upx"
+    archive = archive_fixture(binary, "valid", member)
+    apk = apk_fixture()
+    theme = Theme(
+        kind="apk",
+        repository="jerrykuku/luci-theme-argon",
+        tag="v1.2.3",
+        asset="luci-theme-argon-1.2.3-r1.apk",
+        version="1.2.3-r1",
+        sha256=hashlib.sha256(apk).hexdigest(),
+        architecture="noarch",
+        destination="packages",
+    )
+    tool = Tool(
+        kind="executable",
+        repository="upx/upx",
+        tag="v1.2.3",
+        asset="upx-1.2.3-arm64_linux.tar.xz",
+        sha256="0" * 64 if problem == "archive-digest" else hashlib.sha256(archive).hexdigest(),
+        executable_sha256=(
+            "0" * 64 if problem == "executable-digest" else hashlib.sha256(binary).hexdigest()
+        ),
+        architecture="aarch64",
+        member=member,
+        destination="/usr/bin/upx",
+        mode="0755",
+    )
+    pins = {"luci-theme-argon": theme.model_dump(), "upx": tool.model_dump()}
+    downloads = []
+
+    def read(url, *, token=None):
+        downloads.append((url, token))
+        pin, payload = (tool, archive) if "/upx/upx/" in url else (theme, apk)
+        if url.startswith("https://api.github.com/"):
+            return json.dumps(
+                {
+                    "tag_name": pin.tag,
+                    "draft": False,
+                    "prerelease": False,
+                    "assets": [
+                        {
+                            "name": pin.asset,
+                            "digest": "sha256:" + hashlib.sha256(payload).hexdigest(),
+                            "size": len(payload),
+                        }
+                    ],
+                }
+            ).encode()
+        return payload
+
+    monkeypatch.setattr(github_assets, "read", read)
+    builder = tmp_path / "builder"
+    builder.mkdir()
+    (builder / ".config").write_text(
+        'CONFIG_SIGNATURE_CHECK=y\nCONFIG_TARGET_ARCH_PACKAGES="aarch64_generic"\n'
+    )
+    root = tmp_path / "root"
+    if problem in {"archive-digest", "executable-digest"}:
+        with pytest.raises(ValueError, match="External pin differs"):
+            external.stage_external(pins, builder, root, "aarch64_generic", token="test-only")
+        assert not (root / "usr/bin/upx").exists()
+        return
+    assert external.stage_external(
+        pins, builder, root, "aarch64_generic", token="test-only"
+    ) == ["luci-theme-argon"]
+    assert downloads == [
+        (f"https://api.github.com/repos/{pin.repository}/releases/tags/{pin.tag}", "test-only")
+        if metadata
+        else (
+            f"https://github.com/{pin.repository}/releases/download/{pin.tag}/{pin.asset}",
+            None,
+        )
+        for pin in (theme, tool)
+        for metadata in (True, False)
+    ]
+    assert (builder / "packages" / theme.asset).read_bytes() == apk
+    assert (root / "etc/uci-defaults/09-argon-preserve").read_text() == argon.PRESERVE
+    assert (root / "etc/uci-defaults/99-argon-default").read_text() == argon.DEFAULT
+    (root / "etc/uci-defaults/30_luci-theme-argon").touch()
+    (root / "www/luci-static/argon").mkdir(parents=True)
+    installed = dict.fromkeys(argon.DEPENDENCIES, "1") | {"luci-theme-argon": "1.2.3-r1"}
+    upx = root / "usr/bin/upx"
+    assert upx.read_bytes() == binary and upx.stat().st_mode & 0o777 == 0o755
+    image = builder / "build_dir/target-test/linux-test/root.squashfs"
+    image.parent.mkdir(parents=True)
+    image.touch()
+    signature_checks = []
+
+    def check_output(args):
+        assert args == ["unsquashfs", "-cat", image, "usr/bin/upx"]
+        return bytes(binary) if problem != "squashfs-digest" else b"corrupted"
+
+    monkeypatch.setattr(
+        subprocess, "run", lambda args, *, check: signature_checks.append((args, check))
+    )
+    monkeypatch.setattr(subprocess, "check_output", check_output)
+    if problem == "mode":
+        upx.chmod(0o644)
+    if problem == "dependency":
+        del installed["libc"]
+    if problem:
+        with pytest.raises(ValueError):
+            external.check_external(pins, builder, root, installed, "squashfs")
+    else:
+        external.check_external(pins, builder, root, installed, "squashfs")
+    assert signature_checks == [
+        (
+            [
+                builder / "staging_dir/host/bin/apk",
+                "verify",
+                "--keys-dir",
+                builder / "keys",
+                builder / "packages/packages.adb",
+            ],
+            True,
+        )
     ]
