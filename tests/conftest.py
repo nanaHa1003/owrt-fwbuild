@@ -1,3 +1,7 @@
+import json
+import re
+from pathlib import Path
+
 import pytest
 
 
@@ -32,3 +36,23 @@ artifacts:
     pattern: "*-squashfs-sysupgrade.bin"
 """)
     return tmp_path
+
+
+@pytest.fixture
+def renovate_rule():
+    """Find the single dependency match for the input Renovate scans."""
+    managers = json.loads(Path("renovate.json").read_text())["customManagers"]
+
+    def find(path):
+        source = Path(path).read_text()
+        matches = [
+            (manager, match.groupdict())
+            for manager in managers
+            if any(re.search(pattern[1:-1], path) for pattern in manager["managerFilePatterns"])
+            for pattern in manager["matchStrings"]
+            for match in re.finditer(pattern.replace("(?<", "(?P<"), source)
+        ]
+        assert len(matches) == 1, (path, matches)
+        return matches[0]
+
+    return find

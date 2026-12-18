@@ -1,0 +1,83 @@
+# Reviewed effective inputs at 1911922. Shared expectations are listed once.
+stable_version: "25.12.6"
+shared_packages: >-
+  bash bind-dig curl ethtool-full htop ip-bridge ip-full iperf3 jq lldpd lsof
+  luci-app-lldpd luci-ssl mtr-json nano netbird openssh-sftp-server rsync
+  strace tcpdump wget-ssl zoneinfo-asia
+external_packages:
+  luci-theme-argon:
+    kind: apk
+    repository: jerrykuku/luci-theme-argon
+    tag: v3.2.2
+    asset: luci-theme-argon-3.2.2-r1.apk
+    sha256: acd55dc750842c408e707972c5bf5d7680122898f1a03028eecd95f169478dbc
+    architecture: noarch
+    version: 3.2.2-r1
+    destination: packages
+  upx:
+    kind: executable
+    repository: upx/upx
+    tag: v5.3.1
+    asset: upx-5.3.1-arm64_linux.tar.xz
+    sha256: e227cff8f0458b9754c9fa8747d094237b34be0ad5466d6fc89d7cee542963a8
+    architecture: aarch64
+    member: upx-5.3.1-arm64_linux/upx
+    destination: /usr/bin/upx
+    mode: "0755"
+    executable_sha256: d07ae3136e54eb25c5681e78a3bc206d7858570338dec8e741149f983663b7de
+shared_overlays:
+  lib/upgrade/keep.d/netbird:
+    sha256: 11736883de9f8a2e2bade3da928ddf9bac5165f05806b04684cbc0bf06743aba
+    mode: 0o644
+  lib/upgrade/keep.d/optional-services:
+    sha256: 325847341a9633a42f6ad915b045f64765e5809db29323ebf896f21a5867767f
+    mode: 0o644
+devices:
+  bpi-r4-pro-4e:
+    name: Banana Pi R4 Pro 4E
+    profile: bananapi_bpi-r4-pro-4e
+    target: mediatek/filogic
+    channel: snapshot
+    packages: >-
+      avahi-nodbus-daemon block-mount devlink e2fsprogs gdisk kmod-fs-exfat
+      kmod-fs-ext4 kmod-nvme kmod-usb-storage kmod-usb-storage-uas lsblk nvme-cli
+      smartmontools zram-swap
+    disabled: [avahi-daemon, lldpd, netbird]
+    media:
+      - [sysupgrade, "-squashfs-sysupgrade.itb", [upgrade]]
+      - [sdcard, "-sdcard.img.gz", [install, recovery]]
+  cudy-tr3000:
+    name: Cudy TR3000 (256 MB)
+    profile: cudy_tr3000-256mb-v1
+    target: mediatek/filogic
+    channel: stable
+    packages: >-
+      -wpad-basic-mbedtls block-mount e2fsprogs kmod-fs-exfat kmod-fs-ext4
+      kmod-usb-net-cdc-ether kmod-usb-net-cdc-ncm kmod-usb-net-ipheth kmod-usb-net-rndis
+      kmod-usb-storage kmod-usb-storage-uas libimobiledevice-utils lsblk
+      luci-app-travelmate smartmontools travelmate usbmuxd usbutils wpad-mbedtls
+    disabled: [lldpd, netbird, travelmate, usbmuxd]
+    overlays:
+      etc/hotplug.d/usb/40-usbmuxd:
+        sha256: c60fc66897fd8b1af93f43008476b2b016dfd054a8b30fd94e8a782a0f709353
+        mode: 0o644
+    media:
+      - [sysupgrade, "-squashfs-sysupgrade.bin", [upgrade]]
+  gl-mt6000:
+    name: GL.iNet GL-MT6000
+    profile: glinet_gl-mt6000
+    target: mediatek/filogic
+    channel: stable
+    packages: -wpad-basic-mbedtls wpad-mbedtls
+    disabled: [lldpd, netbird]
+    media:
+      - [sysupgrade, "-squashfs-sysupgrade.bin", [upgrade]]
+      - [factory, "-squashfs-factory.bin", [install]]
+  rock-pi-e:
+    name: Radxa ROCK Pi E v1.2.1
+    profile: radxa_rock-pi-e
+    target: rockchip/armv8
+    channel: stable
+    disabled: [lldpd, netbird]
+    media:
+      - [sysupgrade, "-squashfs-sysupgrade.img.gz", [upgrade, install, recovery]]

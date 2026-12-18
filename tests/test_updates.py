@@ -38,8 +38,11 @@ def test_invalid_release_tags(root, version):
         resolve(root)
 
 
-def test_renovate_matcher():
-    manager = json.loads(Path("renovate.json").read_text())["customManagers"][0]
+def test_renovate_matcher(renovate_rule):
+    manager, dependency = renovate_rule("config/upstream.yaml")
+    assert manager["depNameTemplate"] == "openwrt/openwrt"
+    assert manager["datasourceTemplate"] == "github-releases"
+    assert dependency == {"currentValue": resolve(Path.cwd()).upstream.stable.version}
     # Convert RE2 named groups to Python syntax for offline fixture checks.
     pattern = re.compile(manager["matchStrings"][0].replace("(?<", "(?P<"))
     extract = re.compile(manager["extractVersionTemplate"].replace("(?<", "(?P<"))
@@ -112,3 +115,18 @@ def test_unpublished_release(root, previous, monkeypatch):
     monkeypatch.setattr(planning, "download", lambda url, path: path.write_text("{}"))
     with pytest.raises(ValueError, match="current stable"):
         planning.plan(root, base=previous, verify_update=True)
+
+
+def test_renovate_cli_pin(renovate_rule):
+    path = ".github/workflows/ci.yml"
+    manager, dependency = renovate_rule(path)
+    assert manager["depNameTemplate"] == "renovate"
+    assert manager["datasourceTemplate"] == "npm"
+    assert manager["versioningTemplate"] == "npm"
+    (version,) = re.findall(
+        r"^\s*run: npx --yes --package=renovate@(\d+\.\d+\.\d+) "
+        r"-- renovate-config-validator --strict --no-global renovate\.json$",
+        Path(path).read_text(),
+        re.MULTILINE,
+    )
+    assert dependency == {"currentValue": version}
