@@ -5,43 +5,22 @@ import shlex
 import stat
 from pathlib import Path
 
-OPTIONAL = {
-    "netbird": "netbird",
-    "lldpd": "lldpd",
-    "travelmate": "travelmate",
-    "avahi-nodbus-daemon": "avahi-daemon",
-    "usbmuxd": "usbmuxd",
-}
+from .models import Services, Validation
 
 
-def disabled_services(requests: list[str]) -> list[str]:
-    return sorted(OPTIONAL[p] for p in set(requests) & OPTIONAL.keys())
-
-
-def check_capabilities(installed: dict[str, str], requests: list[str]) -> None:
-    required = set()
-    if "luci-ssl" in requests:
-        required.update(
-            """luci-light luci-app-package-manager px5g-mbedtls
-        luci-theme-bootstrap luci-mod-network luci-app-firewall luci-proto-ipv6
-        luci-proto-ppp uhttpd apk-mbedtls dropbear ppp ppp-mod-pppoe kmod-pppoe
-        netifd firewall4 dnsmasq odhcp6c odhcpd-ipv6only""".split()
-        )
-        if not any(re.fullmatch("libustream-mbedtls[0-9]*", p) for p in installed):
-            raise ValueError("Missing mbedTLS stream provider")
-    if "netbird" in requests:
-        required.add("kmod-wireguard")
-    if "zram-swap" in requests:
-        required.add("kmod-zram")
-    if "wpad-mbedtls" in requests:
+def check_capabilities(installed: dict[str, str], validation: Validation) -> None:
+    if "mbedtls-stream" in validation.checks and not any(
+        re.fullmatch("libustream-mbedtls[0-9]*", name) for name in installed
+    ):
+        raise ValueError("Missing mbedTLS stream provider")
+    if "full-wpad" in validation.checks:
         providers = {p for p in installed if p == "wpad" or p.startswith("wpad-")}
         if (
             providers != {"wpad-mbedtls"}
             or installed.get("hostapd-common") != installed["wpad-mbedtls"]
         ):
             raise ValueError("Expected one matching full mbedTLS wpad provider")
-        required.update({"hostapd-common", "kmod-mt7915e"})
-    missing = required - installed.keys()
+    missing = set(validation.required_packages) - installed.keys()
     if missing:
         raise ValueError(f"Missing image capabilities: {sorted(missing)}")
 
@@ -108,36 +87,35 @@ def check_travelmate(config: str) -> None:
         raise ValueError("Travelmate must have exactly one disabled global setting")
 
 
-def check_root(root: Path, requests: list[str]) -> dict:
+def check_root(root: Path, services: Services, validation: Validation) -> dict:
     if root.is_symlink() or not (root / "etc/init.d").is_dir():
         raise ValueError("Missing prepared root filesystem")
-    disabled = disabled_services(requests)
-    for service in disabled:
+    for service in services.disabled:
         if not (root / "etc/init.d" / service).is_file() or any(
             (root / "etc/rc.d").glob(f"S[0-9][0-9]{service}")
         ):
             raise ValueError(f"Missing or unexpectedly enabled service: {service}")
-    if "zram-swap" in requests and not any(
-        link.is_symlink() and link.resolve() == root / "etc/init.d/zram"
-        for link in (root / "etc/rc.d").glob("S[0-9][0-9]zram")
-        if link.is_file()
-    ):
-        raise ValueError("Missing ZRAM startup link")
-    binaries = {
-        "libimobiledevice-utils": "idevicepair",
-        "usbutils": "lsusb",
-        "openssh-sftp-server": "sftp-server",
-        "netbird": "netbird",
-    }
-    for package, command in binaries.items():
-        if package in requests and not any(
-            executable(root, root / d / command)
-            for d in ("usr/bin", "usr/libexec", "usr/lib", "usr/sbin", "bin", "sbin")
+    for service in services.enabled:
+        if not any(
+            link.is_symlink() and link.resolve() == root / "etc/init.d" / service
+            for link in (root / "etc/rc.d").glob(f"S[0-9][0-9]{service}")
+            if link.is_file()
+        ):
+            if service == "zram":
+                raise ValueError("Missing ZRAM startup link")
+            raise ValueError(f"Missing startup link: {service}")
+    for command in validation.required_commands:
+        if not any(
+            executable(root, root / directory / command)
+            for directory in ("usr/bin", "usr/libexec", "usr/lib", "usr/sbin", "bin", "sbin")
         ):
             raise ValueError(f"Missing installed command: {command}")
-    if "travelmate" in requests:
+    if "travelmate-disabled" in validation.checks:
         check_travelmate((root / "etc/config/travelmate").read_text())
     return {
-        "disabled_services": disabled,
-        "commands": [v for k, v in binaries.items() if k in requests],
+        "disabled_services": services.disabled,
+        # Preserve the order of the historical inventory report.
+        "commands": sorted(
+            validation.required_commands, key=lambda name: (name == "netbird", name)
+        ),
     }

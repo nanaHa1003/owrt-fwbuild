@@ -11,3 +11,5 @@ artifacts:
   - type: sysupgrade
     purposes: [upgrade]
     pattern: "*-squashfs-sysupgrade.bin"
+validation:
+  required_packages: [kmod-mt7915e]

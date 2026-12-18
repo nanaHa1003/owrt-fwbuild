@@ -33,10 +33,13 @@ def test_failure_diagnostics(root, monkeypatch, stage, hook):
     device = "gl-mt6000"
     baseline = root / "baseline.json"
     baseline.write_text("null")
+    with (root / "config/common.yaml").open("a") as stream:
+        stream.write("\nservices:\n  disabled: [lldpd]\n")
     builder = root / "builder"
     output_root = builder / "build_dir/target-test/root-test"
     if stage != "root_discovery":
         (output_root / "etc/init.d").mkdir(parents=True)
+        (output_root / "etc/init.d/lldpd").touch()
     builder.mkdir(exist_ok=True)
     (builder / ".config").touch()
     monkeypatch.chdir(root)
@@ -60,6 +63,7 @@ def test_failure_diagnostics(root, monkeypatch, stage, hook):
 
     def image(args, **kwargs):
         assert "RELEASE_METADATA_TOKEN" not in os.environ
+        assert "DISABLED_SERVICES=lldpd" in args
         output = Path(args[-1].removeprefix("BIN_DIR="))
         output.mkdir()
         (output / f"{prefix}.manifest").write_text("luci - 1\nhtop - 1\n")

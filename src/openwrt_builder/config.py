@@ -7,6 +7,7 @@ from pathlib import Path
 from ruamel.yaml import YAML, YAMLError
 
 from .models import ID_PATTERN, Channel, Device, External, Layer, Model, Upstream
+from .policy import legacy_policy, merge_policy
 
 
 def load[T: Model | External](path: Path, model: type[T], *, legacy: bool = False) -> T:
@@ -121,7 +122,15 @@ def resolve(root: Path, *, legacy: bool = False) -> Configuration:
     devices = definitions(config / "devices", Device, legacy=legacy)
     if not devices:
         raise ValueError("Expected at least one device")
-    for layer in [common, *features.values(), *devices.values()]:
+    all_layers = [common, *features.values(), *devices.values()]
+    # A modern base can intentionally have no policy declarations. Only infer
+    # package-based policy for checkouts from before the migration.
+    infer_policy = (
+        legacy
+        and not (root / "src/openwrt_builder/policy.py").is_file()
+        and not any(layer.model_fields_set & {"services", "validation"} for layer in all_layers)
+    )
+    for layer in all_layers:
         missing = set(layer.external_packages) - providers.keys()
         if missing:
             raise ValueError(f"Unknown external providers: {sorted(missing)}")
@@ -141,6 +150,9 @@ def resolve(root: Path, *, legacy: bool = False) -> Configuration:
             active = [common, *(features[n] for n in names), device]
             selected = sorted({name for layer in active for name in layer.external_packages})
             official = merge_packages(*active)
+            services, validation = merge_policy(
+                [legacy_policy(official)] if infer_policy else active
+            )
             conflicts = {pkg.lstrip("-") for pkg in official}.intersection(selected)
             if conflicts:
                 raise ValueError(f"Conflicting package origins: {sorted(conflicts)}")
@@ -169,6 +181,8 @@ def resolve(root: Path, *, legacy: bool = False) -> Configuration:
                 **device.model_dump(),
                 "features": names,
                 "packages": official,
+                "services": services.model_dump(),
+                "validation": validation.model_dump(),
                 "external_packages": {name: providers[name].model_dump() for name in selected},
                 "overlays": files,
             }

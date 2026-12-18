@@ -1,25 +1,26 @@
 import pytest
 
-from openwrt_builder.inventory import check_capabilities, check_root, disabled_services
+from openwrt_builder.inventory import check_capabilities, check_root
+from openwrt_builder.models import Services, Validation
 
 
 def test_service_scope(tmp_path):
-    assert disabled_services(["lldpd", "lldpd", "-netbird", "dnsmasq"]) == ["lldpd"]
+    services = Services(disabled=["lldpd"])
     (tmp_path / "etc/init.d").mkdir(parents=True)
     (tmp_path / "etc/init.d/lldpd").touch()
-    check_root(tmp_path, ["lldpd"])
+    check_root(tmp_path, services, Validation())
     (tmp_path / "etc/rc.d").mkdir()
     (tmp_path / "etc/rc.d/S90lldpd").touch()
     with pytest.raises(ValueError, match="lldpd"):
-        check_root(tmp_path, ["lldpd"])
+        check_root(tmp_path, services, Validation())
 
 
 def test_wifi_provider():
     good = dict.fromkeys(["wpad-mbedtls", "hostapd-common", "kmod-mt7915e"], "1")
-    check_capabilities(good, ["wpad-mbedtls"])
+    check_capabilities(good, Validation(checks=["full-wpad"]))
     for additional in [{"wpad-basic-mbedtls": "1"}, {"hostapd-common": "2"}]:
         with pytest.raises(ValueError, match="provider"):
-            check_capabilities(good | additional, ["wpad-mbedtls"])
+            check_capabilities(good | additional, Validation(checks=["full-wpad"]))
 
 
 @pytest.mark.parametrize(
@@ -35,24 +36,21 @@ def test_incomplete_full_wpad_inventory(missing, diagnostic):
         {"wpad-mbedtls", "hostapd-common", "kmod-mt7915e"} - {missing}, "1"
     )
     with pytest.raises(ValueError, match=diagnostic):
-        check_capabilities(installed, ["wpad-mbedtls"])
+        check_capabilities(
+            installed, Validation(checks=["full-wpad"], required_packages=["kmod-mt7915e"])
+        )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=ValueError,
-    reason="Full wpad currently requires a MediaTek driver even for a different radio",
-)
 def test_full_wpad_with_realtek_driver():
     installed = dict.fromkeys(["wpad-mbedtls", "hostapd-common", "kmod-rtw88-8822ce"], "1")
-    check_capabilities(installed, ["wpad-mbedtls"])
+    check_capabilities(installed, Validation(checks=["full-wpad"]))
 
 
 def test_dependency_checks():
     with pytest.raises(ValueError, match="kmod-wireguard"):
-        check_capabilities({}, ["netbird"])
+        check_capabilities({}, Validation(required_packages=["kmod-wireguard"]))
     with pytest.raises(ValueError, match="stream"):
-        check_capabilities({}, ["luci-ssl"])
+        check_capabilities({}, Validation(checks=["mbedtls-stream"]))
 
 
 def test_absolute_target_alternative(tmp_path):
@@ -64,10 +62,10 @@ def test_absolute_target_alternative(tmp_path):
     target = tmp_path / "usr/libexec/lsusb-usbutils"
     target.write_bytes(b"fixture")
     target.chmod(0o755)
-    check_root(tmp_path, ["usbutils"])
+    check_root(tmp_path, Services(), Validation(required_commands=["lsusb"]))
     target.chmod(0o644)
     with pytest.raises(ValueError, match="lsusb"):
-        check_root(tmp_path, ["usbutils"])
+        check_root(tmp_path, Services(), Validation(required_commands=["lsusb"]))
 
 
 def test_zram_keeps_upstream_startup(tmp_path):
@@ -75,11 +73,11 @@ def test_zram_keeps_upstream_startup(tmp_path):
     (tmp_path / "etc/init.d/zram").touch()
     (tmp_path / "etc/rc.d").mkdir()
     with pytest.raises(ValueError, match="ZRAM"):
-        check_root(tmp_path, ["zram-swap"])
+        check_root(tmp_path, Services(enabled=["zram"]), Validation())
     (tmp_path / "etc/rc.d/S15zram").symlink_to("../init.d/zram")
-    check_root(tmp_path, ["zram-swap"])
+    check_root(tmp_path, Services(enabled=["zram"]), Validation())
     with pytest.raises(ValueError, match="kmod-zram"):
-        check_capabilities({}, ["zram-swap"])
+        check_capabilities({}, Validation(required_packages=["kmod-zram"]))
 
 
 @pytest.mark.parametrize(
@@ -120,21 +118,13 @@ def test_travelmate_global_setting(tmp_path, config, disabled):
     (tmp_path / "etc/config").mkdir()
     (tmp_path / "etc/config/travelmate").write_text(config)
     if disabled:
-        check_root(tmp_path, ["travelmate"])
+        check_root(tmp_path, Services(), Validation(checks=["travelmate-disabled"]))
     else:
         with pytest.raises(ValueError, match="Travelmate"):
-            check_root(tmp_path, ["travelmate"])
+            check_root(tmp_path, Services(), Validation(checks=["travelmate-disabled"]))
 
 
-@pytest.mark.parametrize(
-    ("package", "command"),
-    [
-        ("netbird", "netbird"),
-        ("libimobiledevice-utils", "idevicepair"),
-        ("usbutils", "lsusb"),
-        ("openssh-sftp-server", "sftp-server"),
-    ],
-)
+@pytest.mark.parametrize("command", ["netbird", "idevicepair", "lsusb", "sftp-server"])
 @pytest.mark.parametrize(
     "kind",
     [
@@ -152,7 +142,7 @@ def test_travelmate_global_setting(tmp_path, config, disabled):
         "parent_escape",
     ],
 )
-def test_target_commands(tmp_path, package, command, kind):
+def test_target_commands(tmp_path, command, kind):
     root = tmp_path / "root"
     (root / "etc/init.d").mkdir(parents=True)
     (root / "etc/init.d/netbird").touch()
@@ -186,7 +176,7 @@ def test_target_commands(tmp_path, package, command, kind):
     target.write_bytes(b"" if kind == "empty" else b"fixture")
     target.chmod(0o644 if kind == "non_executable" else 0o755)
     if kind in ("regular", "absolute", "relative", "chain"):
-        check_root(root, [package])
+        check_root(root, Services(), Validation(required_commands=[command]))
     else:
         with pytest.raises(ValueError, match=command):
-            check_root(root, [package])
+            check_root(root, Services(), Validation(required_commands=[command]))
