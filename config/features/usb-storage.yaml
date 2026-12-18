@@ -5,5 +5,4 @@ packages:
   - kmod-fs-ext4
   - kmod-fs-exfat
   - e2fsprogs
-  - lsblk
   - smartmontools

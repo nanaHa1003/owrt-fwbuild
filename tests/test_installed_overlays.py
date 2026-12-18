@@ -15,7 +15,16 @@ USB_HOOK = "etc/hotplug.d/usb/40-usbmuxd"
 def test_upgrade_retention_matches_named_policy():
     # This is the preservation policy for optional administrator-managed services.
     # ZRAM follows its upstream enabled policy, and future services need their own review.
-    names = {"lldpd", "netbird", "travelmate", "avahi-daemon", "usbmuxd"}
+    names = {
+        "lldpd",
+        "netbird",
+        "travelmate",
+        "avahi-daemon",
+        "usbmuxd",
+        "lm-sensors",
+        "nlbwmon",
+        "sqm",
+    }
     path = REPO / "overlays/common" / SERVICE_LINKS
     patterns = [
         line for line in path.read_text().splitlines() if line and not line.startswith("#")

@@ -1,1 +1,3 @@
-packages: [kmod-nvme, nvme-cli, block-mount, kmod-fs-ext4, e2fsprogs, lsblk, gdisk, smartmontools]
+packages: [kmod-nvme, nvme-cli, block-mount, kmod-fs-ext4, e2fsprogs, gdisk, smartmontools, pciutils]
+validation:
+  required_commands: [lspci]

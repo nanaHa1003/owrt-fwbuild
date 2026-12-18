@@ -5,7 +5,18 @@ provisional: true
 firmware:
   channel: snapshot
   filesystem: squashfs
-features: [monitoring, netbird, core-router, nvme, usb-storage, zram]
+features:
+  - monitoring
+  - netbird
+  - core-router
+  - nvme
+  - usb-storage
+  - zram
+  - mmc
+  - wireguard
+  - traffic-accounting
+  - sqm
+  - wol
 artifacts:
   - type: sysupgrade
     purposes: [upgrade]

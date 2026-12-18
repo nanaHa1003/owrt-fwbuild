@@ -5,8 +5,7 @@ packages:
   - kmod-usb-net-ipheth
   - usbmuxd
   - libimobiledevice-utils
-  - usbutils
 services:
   disabled: [usbmuxd]
 validation:
-  required_commands: [idevicepair, lsusb]
+  required_commands: [idevicepair]

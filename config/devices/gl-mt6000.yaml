@@ -5,7 +5,7 @@ provisional: true
 firmware:
   channel: stable
   filesystem: squashfs
-features: [monitoring, netbird, wifi-full]
+features: [monitoring, netbird, wifi-full, mmc]
 artifacts:
   - type: sysupgrade
     purposes: [upgrade]

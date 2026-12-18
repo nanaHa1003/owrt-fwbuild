@@ -159,6 +159,50 @@ def test_travelmate_global_setting(tmp_path, config, disabled):
             check_root(tmp_path, Services(), Validation(checks=["travelmate-disabled"]))
 
 
+@pytest.mark.parametrize(
+    "config",
+    [
+        None,
+        "",
+        "config queue wan\n# option enabled 0",
+        "config queue wan\noption enabled 1",
+        "config queue wan\noption enabled 0\noption enabled 1",
+        "config queue wan\noption enabled 0;;option enabled 1",
+        "config queue wan\nlist enabled 0",
+        "config queue wan\noption enabled 0\nconfig queue lan\noption enabled 1",
+        "config other wan\noption enabled 0",
+    ],
+)
+def test_sqm_requires_disabled_queues(tmp_path, config):
+    init = tmp_path / "etc/init.d"
+    init.mkdir(parents=True)
+    write_init_script(init / "sqm")
+    uci = tmp_path / "etc/config/sqm"
+    uci.parent.mkdir()
+    if config is not None:
+        uci.write_text(config)
+    policy = Services(disabled=["sqm"])
+    validation = Validation(checks=["sqm-disabled"])
+    with pytest.raises(ValueError, match="SQM"):
+        check_root(tmp_path, policy, validation)
+    if uci.exists():
+        uci.unlink()
+    uci.symlink_to("/etc/config/sqm")
+    with pytest.raises(ValueError, match="unsafe SQM"):
+        check_root(tmp_path, policy, validation)
+    uci.unlink()
+    uci.write_text(
+        "config queue 'wan'\noption enabled '0' # off\noption qdisc 'cake'\n"
+        "config queue lan\noption enabled 0\n"
+    )
+    check_root(tmp_path, policy, validation)
+    rc = tmp_path / "etc/rc.d"
+    rc.mkdir()
+    (rc / "S50sqm").symlink_to("../init.d/sqm")
+    with pytest.raises(ValueError, match="enabled service: sqm"):
+        check_root(tmp_path, policy, validation)
+
+
 @pytest.mark.parametrize("command", ["netbird", "idevicepair", "lsusb", "sftp-server"])
 @pytest.mark.parametrize(
     "kind",

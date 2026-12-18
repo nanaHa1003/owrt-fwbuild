@@ -1,0 +1,6 @@
+packages: [luci-app-sqm]
+services:
+  disabled: [sqm]
+validation:
+  required_packages: [sqm-scripts, kmod-sched-cake]
+  checks: [sqm-disabled]

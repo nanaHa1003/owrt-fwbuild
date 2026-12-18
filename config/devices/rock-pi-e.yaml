@@ -6,7 +6,7 @@ build_enabled: true
 firmware:
   channel: stable
   filesystem: squashfs
-features: [monitoring, netbird]
+features: [monitoring, netbird, mmc, wireguard, wol]
 artifacts:
   - type: sysupgrade
     purposes: [upgrade, install, recovery]
