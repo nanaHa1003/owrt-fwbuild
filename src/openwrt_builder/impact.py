@@ -18,11 +18,14 @@ class Impact(StrEnum):
 IMAGE_INPUTS = frozenset(
     {
         "scripts/build.py",
+        "src/openwrt_builder/argon.py",
         "src/openwrt_builder/build.py",
         "src/openwrt_builder/config.py",
         "src/openwrt_builder/external.py",
+        "src/openwrt_builder/github_assets.py",
         "src/openwrt_builder/policy.py",
         "src/openwrt_builder/upstream.py",
+        "src/openwrt_builder/upx.py",
     }
 )
 VALIDATION_INPUTS = frozenset(

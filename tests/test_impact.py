@@ -32,6 +32,10 @@ def test_every_source_has_an_explicit_responsibility():
         (None, "src/openwrt_builder/new_check.py", Impact.VALIDATION),
         ("src/openwrt_builder/new_check.py", None, Impact.VALIDATION),
         ("scripts/build.py", None, Impact.IMAGE),
+        ("src/openwrt_builder/external.py", "src/openwrt_builder/argon.py", Impact.IMAGE),
+        (None, "src/openwrt_builder/argon.py", Impact.IMAGE),
+        (None, "src/openwrt_builder/github_assets.py", Impact.IMAGE),
+        (None, "src/openwrt_builder/upx.py", Impact.IMAGE),
         (
             "src/openwrt_builder/upstream.py",
             "src/openwrt_builder/new_upstream.py",

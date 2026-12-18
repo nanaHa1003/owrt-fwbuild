@@ -37,7 +37,7 @@ hostapd-common and the MediaTek driver. OpenSSL dependencies can coexist with it
 
 - **LuCI** defaults to Argon on a clean installation. Bootstrap stays available
   in LuCI under System → System → Language and Style. The two UCI defaults in
-  [external.py](../src/openwrt_builder/external.py) register Argon before its
+  [argon.py](../src/openwrt_builder/argon.py) register Argon before its
   package defaults on a settings-preserving upgrade and set the clean default
   after theme installation. The upgrade guard uses the restored
   [10_disable_services file](https://github.com/openwrt/openwrt/blob/v25.12.6/package/base-files/files/sbin/sysupgrade).
