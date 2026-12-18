@@ -86,7 +86,7 @@ def change_scope(root: Path, base: Path, project: str) -> str:
             "scripts/build.py",
             "src/openwrt_builder/upstream.py",
             "src/openwrt_builder/external.py",
-            "src/openwrt_builder/inventory.py",
+            "src/openwrt_builder/policy.py",
             "src/openwrt_builder/config.py",
         }:
             return "image"
@@ -275,6 +275,8 @@ def plan(
         and (
             scope == "image"
             or updated
+            or current.devices[key]["services"]["disabled"]
+            != previous.devices.get(key, {}).get("services", {}).get("disabled")
             or any(
                 current.devices[key][field] != previous.devices.get(key, {}).get(field)
                 for field in (

@@ -75,9 +75,27 @@ class External(RootModel[Annotated[Theme | Tool, Field(discriminator="kind")]]):
     pass
 
 
+InstalledName = Annotated[str, Field(pattern=r"^[a-z0-9][a-z0-9+._-]*$")]
+
+
+class Services(Model):
+    disabled: list[InstalledName] = Field(default_factory=list)
+    enabled: list[InstalledName] = Field(default_factory=list)
+
+
+class Validation(Model):
+    required_packages: list[InstalledName] = Field(default_factory=list)
+    required_commands: list[InstalledName] = Field(default_factory=list)
+    checks: list[Literal["mbedtls-stream", "full-wpad", "travelmate-disabled"]] = Field(
+        default_factory=list
+    )
+
+
 class Layer(Model):
     external_packages: list[Identifier] = Field(default_factory=list)
     packages: list[Package] = Field(default_factory=list)
+    services: Services = Field(default_factory=Services)
+    validation: Validation = Field(default_factory=Validation)
 
 
 class Firmware(Model):

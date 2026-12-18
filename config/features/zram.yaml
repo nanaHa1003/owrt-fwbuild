@@ -1,1 +1,5 @@
 packages: [zram-swap]
+services:
+  enabled: [zram]
+validation:
+  required_packages: [kmod-zram]

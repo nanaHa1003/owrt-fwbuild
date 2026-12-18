@@ -1,1 +1,6 @@
 packages: [netbird]
+services:
+  disabled: [netbird]
+validation:
+  required_packages: [kmod-wireguard]
+  required_commands: [netbird]

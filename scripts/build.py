@@ -13,8 +13,8 @@ from openwrt_builder.comparison import compare
 from openwrt_builder.config import resolve
 from openwrt_builder.external import check_external, stage_external
 from openwrt_builder.fit import validate_media
-from openwrt_builder.inventory import check_capabilities, check_root, disabled_services
-from openwrt_builder.models import Channel
+from openwrt_builder.inventory import check_capabilities, check_root
+from openwrt_builder.models import Channel, Services, Validation
 from openwrt_builder.upstream import apply_abi_fix, digest, extract_builder, fetch
 from openwrt_builder.validation import collect
 
@@ -84,6 +84,8 @@ def build(device: str, channel: Channel, baseline: Path) -> None:
     inputs = config.build_inputs(
         device, channel, manual=os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch"
     )
+    services = Services.model_validate(inputs["services"])
+    validation_policy = Validation.model_validate(inputs["validation"])
     if platform.system() != "Linux" or platform.machine() != "x86_64":
         raise ValueError("ImageBuilder requires Linux x86_64")
     run_id = os.environ["GITHUB_RUN_ID"]
@@ -117,7 +119,7 @@ def build(device: str, channel: Channel, baseline: Path) -> None:
                     f"PROFILE={inputs['profile']}",
                     f"PACKAGES={' '.join(inputs['packages'] + extra)}",
                     f"FILES={files}",
-                    "DISABLED_SERVICES=" + " ".join(disabled_services(inputs["packages"])),
+                    "DISABLED_SERVICES=" + " ".join(services.disabled),
                     f"BIN_DIR={output}",
                 ],
                 cwd=builder,
@@ -132,11 +134,11 @@ def build(device: str, channel: Channel, baseline: Path) -> None:
             if root.is_symlink() or not root.is_dir():
                 raise ValueError("Invalid prepared target root")
             stage = "capabilities"
-            check_capabilities(installed, inputs["packages"])
+            check_capabilities(installed, validation_policy)
             stage = "external"
             check_external(pins, builder, root, installed, inputs["firmware"]["filesystem"])
             stage = "inventory"
-            inventory = check_root(root, inputs["packages"])
+            inventory = check_root(root, services, validation_policy)
             stage = "media"
             media = validate_media(inputs["profile"], dest, artifacts)
             stage = "comparison"

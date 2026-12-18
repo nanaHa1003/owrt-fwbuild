@@ -1,1 +1,5 @@
 packages: [travelmate, luci-app-travelmate]
+services:
+  disabled: [travelmate]
+validation:
+  checks: [travelmate-disabled]

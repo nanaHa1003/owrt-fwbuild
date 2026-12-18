@@ -1,1 +1,3 @@
 packages: [devlink, avahi-nodbus-daemon]
+services:
+  disabled: [avahi-daemon]

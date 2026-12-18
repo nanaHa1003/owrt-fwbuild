@@ -1,1 +1,4 @@
 packages: [-wpad-basic-mbedtls, wpad-mbedtls]
+validation:
+  required_packages: [hostapd-common]
+  checks: [full-wpad]

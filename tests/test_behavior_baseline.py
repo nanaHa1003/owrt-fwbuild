@@ -7,7 +7,6 @@ import pytest
 from ruamel.yaml import YAML
 
 from openwrt_builder.config import resolve
-from openwrt_builder.inventory import disabled_services
 from openwrt_builder.planning import plan
 from openwrt_builder.publication import check_contract
 
@@ -33,7 +32,8 @@ def test_resolved_firmware_baseline():
             expected["shared_packages"].split() + baseline.get("packages", "").split()
         )
         assert actual["packages"] == packages, device
-        assert disabled_services(actual["packages"]) == baseline["disabled"], device
+        assert actual["services"]["disabled"] == baseline["disabled"], device
+        assert actual["services"]["enabled"] == (["zram"] if device == SNAPSHOT else [])
         assert actual["external_packages"] == expected["external_packages"], device
         assert actual["overlays"] == (
             expected["shared_overlays"] | baseline.get("overlays", {})
@@ -110,6 +110,15 @@ def test_resolved_firmware_baseline():
         ),
         (
             "src/openwrt_builder/inventory.py",
+            "",
+            "# Inventory inspection\n",
+            STABLE,
+            [SNAPSHOT],
+            False,
+            "validation",
+        ),
+        (
+            "src/openwrt_builder/policy.py",
             "",
             "# Service inputs\n",
             STABLE,

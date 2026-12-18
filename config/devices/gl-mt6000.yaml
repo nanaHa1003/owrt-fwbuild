@@ -13,3 +13,5 @@ artifacts:
   - type: factory
     purposes: [install]
     pattern: "*-squashfs-factory.bin"
+validation:
+  required_packages: [kmod-mt7915e]

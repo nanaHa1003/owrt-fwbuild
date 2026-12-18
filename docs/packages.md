@@ -76,6 +76,29 @@ Leave priorities and captive portal policy private. The shared image adds no
 WAN client, NAT, DHCP server, automatic failover or modem stack. Private
 provisioning must apply the home AP role before connecting it to a live network.
 
+## Configure service policy and image checks
+
+Common, feature and device layers can declare `services.disabled`,
+`services.enabled` and `validation`. Repeated entries collapse into one
+requirement. Conflicting service states fail configuration validation.
+Each feature owns its requirements, so removing it removes the requirements
+that only that feature declares. Explicit package additions and removals
+still use `packages`.
+
+- `services.disabled` sets ImageBuilder's `DISABLED_SERVICES` and verifies
+  the generated startup links. Changing the resolved list is an image change.
+- `services.enabled` verifies that an upstream startup link exists.
+  `validation.required_packages`, `validation.required_commands` and
+  `validation.checks` also affect candidate verification. These fields
+  alone do not select a stable release.
+- The full wpad check verifies one provider with matching hostapd-common.
+  The MT6000 and TR3000 device layers separately require the MT7915 driver.
+
+When comparing a pre-migration checkout, the planner reconstructs the old
+package-based requirements for the base. The policy module is an image input
+because it resolves the actual disabled-service list. Changes confined to
+the inventory inspection module now affect validation only.
+
 ## External inputs
 
 Use `external_packages: [luci-theme-argon, upx]` in a common, feature or device

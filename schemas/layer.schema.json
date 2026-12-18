@@ -1,4 +1,64 @@
 {
+  "$defs": {
+    "Services": {
+      "additionalProperties": false,
+      "properties": {
+        "disabled": {
+          "items": {
+            "pattern": "^[a-z0-9][a-z0-9+._-]*$",
+            "type": "string"
+          },
+          "title": "Disabled",
+          "type": "array"
+        },
+        "enabled": {
+          "items": {
+            "pattern": "^[a-z0-9][a-z0-9+._-]*$",
+            "type": "string"
+          },
+          "title": "Enabled",
+          "type": "array"
+        }
+      },
+      "title": "Services",
+      "type": "object"
+    },
+    "Validation": {
+      "additionalProperties": false,
+      "properties": {
+        "checks": {
+          "items": {
+            "enum": [
+              "mbedtls-stream",
+              "full-wpad",
+              "travelmate-disabled"
+            ],
+            "type": "string"
+          },
+          "title": "Checks",
+          "type": "array"
+        },
+        "required_commands": {
+          "items": {
+            "pattern": "^[a-z0-9][a-z0-9+._-]*$",
+            "type": "string"
+          },
+          "title": "Required Commands",
+          "type": "array"
+        },
+        "required_packages": {
+          "items": {
+            "pattern": "^[a-z0-9][a-z0-9+._-]*$",
+            "type": "string"
+          },
+          "title": "Required Packages",
+          "type": "array"
+        }
+      },
+      "title": "Validation",
+      "type": "object"
+    }
+  },
   "additionalProperties": false,
   "properties": {
     "external_packages": {
@@ -16,6 +76,12 @@
       },
       "title": "Packages",
       "type": "array"
+    },
+    "services": {
+      "$ref": "#/$defs/Services"
+    },
+    "validation": {
+      "$ref": "#/$defs/Validation"
     }
   },
   "title": "Layer",
