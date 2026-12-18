@@ -301,8 +301,12 @@ jobs:
   preview:
     needs: [plan, firmware-checks]
     if: >-
-      github.event_name == 'workflow_dispatch' && inputs.full_stable &&
-      !inputs.publish && needs.firmware-checks.result == 'success' &&
+      !cancelled() &&
+      needs.plan.result == 'success' &&
+      needs.firmware-checks.result == 'success' &&
+      github.event_name == 'workflow_dispatch' &&
+      inputs.full_stable &&
+      !inputs.publish &&
       needs.plan.outputs.count != '0'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -343,6 +347,8 @@ jobs:
   publish:
     needs: [plan, firmware-checks]
     if: >-
+      !cancelled() &&
+      needs.plan.result == 'success' &&
       needs.firmware-checks.result == 'success' &&
       github.ref == 'refs/heads/main' &&
       vars.RELEASES_ENABLED == 'true' &&
