@@ -1,13 +1,19 @@
 # OpenWrt firmware builds
 
 Validate public ImageBuilder inputs and plan builds offline. GitHub Actions
-builds test candidates. Release publishing is disabled by default.
-Deployment stays outside this repository.
+builds candidates and publishes verified firmware from `main` when the
+repository variable `RELEASES_ENABLED` is `true`. Deployment stays outside
+this repository.
 
-See the [package inventory](docs/packages.md) for profile deltas, startup
-behavior and external update instructions. Clean installs use Argon by default
-with Bootstrap available as a fallback. Settings-preserving upgrades retain
-the administrator's theme.
+The stable release set contains GL-MT6000, Cudy TR3000 256 MB and ROCK Pi E.
+The two TR3000 units use one image. BPi R4 Pro 4E uses a manually triggered
+snapshot and can be published separately as a prerelease. See
+[Publication policy](#publication-policy) for release triggers.
+
+See the [package inventory](docs/packages.md) for Package Plan v2, startup
+behavior, external update instructions and the Ghostty terminal definition.
+Clean installs use Argon by default with Bootstrap available as a fallback.
+Settings-preserving upgrades retain the administrator's theme.
 
 ## Setup and checks
 
@@ -93,10 +99,11 @@ hyphens, starting with a letter or digit. Set the stable version once in
   `overlays/common/etc/example` maps to `/etc/example`. Only regular files
   and directories are allowed. Duplicate files must match in bytes and mode.
 
-### Verify hardware before enabling a device
+### Check hardware before installation
 
-All four examples are provisional. On a running OpenWrt device, use these
-read-only commands from any directory. Keep the output private.
+Check the exact board, storage and bootloader before installing any firmware.
+On a running OpenWrt device, use these read-only commands from any directory.
+Keep the output private.
 
 ```sh
 ubus call system board | jsonfilter -e '@.model' -e '@.board_name' -e '@.rootfs_type'
@@ -114,7 +121,7 @@ unresolved. Check the board label, storage and bootloader history directly.
 | --- | --- |
 | GL-MT6000 | Match the board to `glinet_gl-mt6000` and confirm the installed flash layout. |
 | TR3000 | Verify each unit has 256 MB of flash, the R103 identifier and the stock partition layout. |
-| Rock Pi E | The maintainer confirmed v1.2.1. The selected profile remains provisional. |
+| ROCK Pi E | The maintainer confirmed v1.2.1. Match it to `radxa_rock-pi-e` and confirm the intended boot medium. |
 | R4 Pro 4E | Use PHY WAN with the shared sysupgrade ITB. |
 
 Compare the exact profile key, `supported_devices` and `images` in the selected
@@ -125,7 +132,7 @@ binaries. The `cudy_tr3000-v1-ubootmod` profile uses an ITB. The
 [Rockchip index](https://downloads.openwrt.org/releases/25.12.6/targets/rockchip/armv8/profiles.json)
 lists both ext4 and squashfs images for each Rock Pi E variant.
 
-The provisional TR3000 profile expects `cudy,tr3000-256mb-v1` or `R103`.
+The selected TR3000 profile expects `cudy,tr3000-256mb-v1` or `R103`.
 The standard V1 lists `cudy,tr3000-v1` and `R47`. The
 [Filogic image definitions](https://github.com/openwrt/openwrt/blob/v25.12.6/target/linux/mediatek/image/filogic.mk)
 give these profiles different image size limits. On Rock Pi E, check
@@ -134,16 +141,13 @@ Both [Rockchip profiles](https://github.com/openwrt/openwrt/blob/v25.12.6/target
 use RK3328. A running image can report its own device tree, so confirm
 the printed board revision as well.
 
-All four profiles are enabled for provisional candidate checks. The maintainer
-identified ROCK Pi E v1.2.1 and confirmed 256 MB flash for both TR3000 units.
-Build one TR3000 candidate. Defer board and partition checks to deployment.
-Give incompatible variants separate IDs.
-Once confirmed, update the profile, filesystem and artifact pattern together,
-enable the device in its YAML file, and run validation and planning before
-opening a PR. Review the candidate and the runner's ImageBuilder profile
-check. With publishing enabled, merging an enabled stable profile can
-only publish once hardware eligibility has been reviewed and `provisional`
-is explicitly false.
+For a new device or a profile change, review the profile, filesystem and
+artifact patterns together. Give incompatible variants separate IDs. Run
+validation and planning before opening a PR, then review the candidate and
+the runner's ImageBuilder profile check. Use `provisional: true` for
+candidate-only evaluation and explicitly set it to `false` when approving
+that profile for publication. Confirm board and partition details before
+deployment.
 
 ## Hosted test candidates
 
@@ -153,13 +157,13 @@ with `bpi-r4-pro-4e` for a manual snapshot or `gl-mt6000` for stable. Keep
 `channel` set to `configured` unless testing an override. The build record
 keeps both channels. Set `build_enabled: false` to validate a profile without
 building it, for example while investigating a new board. The default is true.
-`provisional` records hardware uncertainty independently of build selection.
+`provisional` controls publication eligibility independently of build selection.
 
 Each Linux job checks the official usign signature on `sha256sums` against
 [OpenWrt's build key](https://github.com/openwrt/keyring/blob/master/usign/b5043e70f9a75cde),
 then verifies the profile index and ImageBuilder archive. A changed signing
-key needs independent review. If snapshot inputs rotate, retry the entire
-job with fresh inputs. Snapshot package feeds remain mutable.
+key needs independent review. If snapshot inputs rotate, rerun all jobs to
+obtain fresh signed inputs. Snapshot package feeds remain mutable.
 
 Download PR candidates within three days and other candidates within 14 days.
 In the extracted directory containing `build.json`, run
@@ -179,10 +183,10 @@ For a signature, profile, manifest or image mismatch, stop and investigate
 the inputs. Never bypass these checks. If publication failed, rerun the
 whole workflow so the candidate and publisher share the same attempt.
 
-The main branch rebuilds affected stable devices after merge. Even identical package
-lists do not guarantee identical image bytes. Verify the exact candidate
-or release you intend to use and keep a known-good copy privately with
-its manifest, checksums and a separate configuration backup.
+The main branch checks affected stable candidates after merge. An eligible
+stable image change rebuilds the complete stable release set. Verify the
+exact candidate or release you intend to use and keep a known-good copy
+privately with its manifest, checksums and a separate configuration backup.
 
 Use only the matching sysupgrade artifact for routine upgrade evaluation.
 On the target OpenWrt device, replace the example file name in
@@ -190,8 +194,8 @@ On the target OpenWrt device, replace the example file name in
 compatibility without flashing. Stop on failure. Success
 does not verify boot, retained settings or network access. Keep a tested
 recovery path before changing storage. The R4 Pro 4E SD card image is for
-recovery. Changing between eMMC and microSD requires manual intervention.
-Do not assume automatic rollback.
+installation and recovery. Changing between eMMC and microSD requires manual
+intervention. Do not assume automatic rollback.
 
 Rockchip 25.12.6 enables both ext4 and SquashFS. The ImageBuilder Makefile
 does not consume `ROOTFS_FILESYSTEM`. The runner logs generated names and
@@ -206,10 +210,10 @@ uses Make with synthetic tag data and requires no ImageBuilder.
 
 ## Stable updates
 
-The hosted Renovate app needs repository access before it can open PRs.
-`renovate.json` tracks final OpenWrt GitHub releases separately from Python
-and GitHub Actions updates. Keep the quoted `version` directly below
-`stable:` in `config/upstream.yaml`. Automatic merging is disabled.
+The hosted Renovate app opens update PRs. `renovate.json` tracks final OpenWrt
+GitHub releases separately from Python and GitHub Actions updates. Keep the
+quoted `version` directly below `stable:` in `config/upstream.yaml`.
+Automatic merging is disabled.
 
 On a stable version change, PR planning checks the official `stable_version`,
 verifies signed checksums for target metadata and requires an ImageBuilder
@@ -278,24 +282,28 @@ can occur before this report exists.
 
 ### Publication policy
 
-All current devices are provisional. Even with `RELEASES_ENABLED=true`,
-they produce candidates only. The fixed `firmware-checks` job requires CI
-and required builds on the same commit. Optional stable migration failures
-are reported separately. Pull requests never publish.
+Publishing is enabled in this repository through the GitHub Actions variable
+`RELEASES_ENABLED=true`. All four configured profiles are enabled and
+non-provisional. The fixed `firmware-checks` job requires CI and the required
+builds on the same commit. Optional stable migration failures are reported
+separately. Pull requests produce candidates only.
 
 - A push to main with publication enabled and an eligible stable image
   change rebuilds all enabled, non-provisional stable profiles. Affected
   provisional devices still get incremental checks. Validation-only edits
   cannot initiate a release. See `release` in the plan for the trigger,
   incremental devices, expected members and exclusions.
-- In **Actions → Firmware candidates → Run workflow**, select main, leave
-  the device blank, choose `full_stable`, keep `channel` configured and
-  explicitly choose `publish` for a full release. An empty set writes nothing.
-  Alternatively request one configured snapshot explicitly for a prerelease.
-  A single stable device or override is always candidate-only.
 - A first promotion (changing only `provisional` to false) or an artifact
   rule change selects the affected candidate without triggering publication.
-  For a release after review, explicitly request a new full stable publication.
+  To publish the first aggregate stable release after promotion, use
+  **Actions → Firmware candidates → Run workflow** on `main`. Leave `device`
+  blank, select `full_stable`, keep `channel` at `configured` and select
+  `publish`. Expect one release with fresh builds for all three stable
+  profiles. An empty eligible set skips publication.
+- To publish a snapshot prerelease, dispatch the same workflow on `main`
+  with `device=bpi-r4-pro-4e`, `channel=configured`, `full_stable` unchecked
+  and `publish` selected. Leave `publish` unchecked for a snapshot candidate.
+  Single-device stable builds and channel overrides are candidate-only.
 
 ### Preview the complete stable set
 
@@ -357,9 +365,10 @@ identifies the factory path. Confirm the installed bootloader independently.
 The factory artifact does not authorize changing boot components.
 
 R4 Pro 4E validation uses `fdtget` from device-tree-compiler to follow the
-base and WAN PHY, WAN SFP, CN13 and CN14 FIT references observed at
-`r39419-5e5b4b3dbe`. It checks the primary SD GPT, production FIT and gzip stream separately.
-Neither check establishes boot selection or hardware compatibility.
+base and WAN PHY, WAN SFP, CN13 and CN14 FIT references. It separately checks
+the primary SD GPT, production FIT and gzip stream. Package Plan v2 passed
+these checks on snapshot `r39455-b46cd5b9d4`. Confirm boot selection and
+compatibility on the target hardware before installation.
 
 See [ImageBuilder downloads](docs/imagebuilder.md) for sharing and measurement.
 

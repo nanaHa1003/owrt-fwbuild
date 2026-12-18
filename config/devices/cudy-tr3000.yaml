@@ -1,7 +1,7 @@
 name: Cudy TR3000 (256 MB)
 target: mediatek/filogic
 profile: cudy_tr3000-256mb-v1
-provisional: true
+provisional: false
 build_enabled: true
 firmware:
   channel: stable
