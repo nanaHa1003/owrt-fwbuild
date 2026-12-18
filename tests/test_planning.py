@@ -132,6 +132,8 @@ def test_added_and_removed_devices(root, base):
         ("src/openwrt_builder/releases.py", "none"),
         ("tests/test_example.py", "none"),
         ("scripts/build.py", "image"),
+        ("src/openwrt_builder/build.py", "image"),
+        ("src/openwrt_builder/diagnostics.py", "validation"),
         ("src/openwrt_builder/upstream.py", "image"),
         ("src/openwrt_builder/validation.py", "validation"),
         ("scripts/unknown.py", "validation"),
@@ -276,3 +278,21 @@ def test_policy_only_changes(root, verified, flag):
     result = plan(root, base=verified, main=True, enabled=True, event="push")
     assert selected(result) == ["gl-mt6000"]
     assert not result["release"]["members"]
+
+
+@pytest.mark.parametrize("transition", [True, False])
+def test_build_module_move_keeps_release_impact(root, verified, transition):
+    script = "scripts/build.py"
+    module = "src/openwrt_builder/build.py"
+    original = script if transition else module
+    for checkout, path in ((verified, original), (root, module)):
+        source = checkout / path
+        source.parent.mkdir(parents=True)
+        source.write_text("# build orchestration\n" if transition else f"# {checkout.name}\n")
+
+    pr = plan(root, base=verified, event="pull_request", main=True, enabled=True)
+    push = plan(root, base=verified, event="push", main=True, enabled=True)
+    assert pr["change_scope"] == push["change_scope"] == "image"
+    assert selected(pr) == selected(push) == STABLE
+    assert pr["release"]["members"] == []
+    assert push["release"]["members"] == STABLE

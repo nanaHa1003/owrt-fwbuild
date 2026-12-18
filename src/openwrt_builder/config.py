@@ -6,7 +6,17 @@ from pathlib import Path
 
 from ruamel.yaml import YAML, YAMLError
 
-from .models import ID_PATTERN, Channel, Device, External, Layer, Model, Upstream
+from .diagnostics import BuildRequestError
+from .models import (
+    ID_PATTERN,
+    Channel,
+    Device,
+    External,
+    Layer,
+    Model,
+    ResolvedDevice,
+    Upstream,
+)
 from .policy import legacy_policy, merge_policy
 
 
@@ -97,17 +107,26 @@ def merge_overlays(*layers: dict) -> dict:
 @dataclass
 class Configuration:
     upstream: Upstream
-    devices: dict[str, dict]
+    resolved_devices: dict[str, ResolvedDevice]
 
-    def build_inputs(self, device: str, channel: Channel, *, manual: bool) -> dict:
-        if device not in self.devices:
-            raise ValueError(f"Unknown device: {device}")
-        configured = self.devices[device]
-        if not configured["build_enabled"]:
-            raise ValueError(f"Builds disabled for {device}")
+    @property
+    def devices(self) -> dict[str, dict]:
+        """Serialize the existing plan, configuration and publication record inputs."""
+        return {
+            key: device.model_dump(mode="json") for key, device in self.resolved_devices.items()
+        }
+
+    def build_inputs(self, device: str, channel: Channel, *, manual: bool) -> ResolvedDevice:
+        if device not in self.resolved_devices:
+            raise BuildRequestError(f"Unknown device: {device}")
+        configured = self.resolved_devices[device]
+        if not configured.build_enabled:
+            raise BuildRequestError(f"Builds disabled for {device}")
         if channel == "snapshot" and not manual:
-            raise ValueError("Snapshot builds require manual dispatch")
-        return {**configured, "firmware": {**configured["firmware"], "channel": channel}}
+            raise BuildRequestError("Snapshot builds require manual dispatch")
+        return configured.model_copy(
+            update={"firmware": configured.firmware.model_copy(update={"channel": channel})}
+        )
 
 
 def resolve(root: Path, *, legacy: bool = False) -> Configuration:
@@ -177,15 +196,17 @@ def resolve(root: Path, *, legacy: bool = False) -> Configuration:
                         for path in files
                     ):
                         raise ValueError(f"External overlay collision: {dest}")
-            resolved[key] = {
-                **device.model_dump(),
-                "features": names,
-                "packages": official,
-                "services": services.model_dump(),
-                "validation": validation.model_dump(),
-                "external_packages": {name: providers[name].model_dump() for name in selected},
-                "overlays": files,
-            }
+            resolved[key] = ResolvedDevice.model_validate(
+                device.model_dump()
+                | {
+                    "features": names,
+                    "packages": official,
+                    "services": services,
+                    "validation": validation,
+                    "external_packages": {name: providers[name].root for name in selected},
+                    "overlays": files,
+                }
+            )
         except ValueError as exc:
             raise ValueError(f"{key}: {exc}") from exc
     return Configuration(upstream, resolved)

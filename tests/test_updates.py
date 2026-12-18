@@ -103,7 +103,7 @@ def test_verified_update(root, previous, monkeypatch, before, after):
     if R4 in jobs:
         assert jobs[R4]["migration"]
         inputs = current.build_inputs(R4, jobs[R4]["channel"], manual=False)
-        assert inputs["firmware"]["channel"] == "stable"
+        assert inputs.firmware.channel == "stable"
     assert current.devices[R4]["firmware"]["channel"] == "snapshot"
     assert (root / f"config/devices/{R4}.yaml").read_bytes() == original
     with pytest.raises(ValueError, match="manual dispatch"):

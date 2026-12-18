@@ -7,6 +7,7 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from openwrt_builder import upstream
+from openwrt_builder.models import ResolvedDevice
 from openwrt_builder.validation import collect, validate_packages
 
 
@@ -38,25 +39,34 @@ def test_wrong_packages(request_list):
 def test_candidate_files(tmp_path):
     dest = tmp_path / "dest"
     dest.mkdir()
-    inputs = {
-        "profile": "test",
-        "packages": ["luci"],
-        "artifacts": [
-            {
-                "type": "sysupgrade",
-                "purposes": ["upgrade"],
-                "pattern": "*-sysupgrade.bin",
-                "required": True,
-            }
-        ],
-    }
+    inputs = ResolvedDevice.model_validate(
+        {
+            "name": "Test",
+            "target": "test/target",
+            "profile": "test",
+            "firmware": {"channel": "stable", "filesystem": "squashfs"},
+            "external_packages": {},
+            "overlays": {},
+            "services": {},
+            "validation": {},
+            "packages": ["luci"],
+            "artifacts": [
+                {
+                    "type": "sysupgrade",
+                    "purposes": ["upgrade"],
+                    "pattern": "*-squashfs-sysupgrade.bin",
+                    "required": True,
+                }
+            ],
+        }
+    )
     metadata = {"image_prefix": "openwrt-test"}
     with pytest.raises(ValueError, match="manifest"):
         collect(tmp_path, dest, inputs, metadata)
     (tmp_path / "openwrt-test.manifest").write_text("luci - 1.0\n")
     with pytest.raises(ValueError, match="Expected one sysupgrade"):
         collect(tmp_path, dest, inputs, metadata)
-    image = tmp_path / "openwrt-test-sysupgrade.bin"
+    image = tmp_path / "openwrt-test-squashfs-sysupgrade.bin"
     image.touch()
     with pytest.raises(ValueError, match="empty image"):
         collect(tmp_path, dest, inputs, metadata)
@@ -69,7 +79,7 @@ def test_candidate_files(tmp_path):
     assert artifacts[0]["sha256"] == upstream.digest(dest / image.name)
     (tmp_path / "profiles.json").write_text(json.dumps({"target": "other"}))
     with pytest.raises(ValueError, match="metadata mismatch"):
-        collect(tmp_path, dest, {**inputs, "target": "test"}, metadata)
+        collect(tmp_path, dest, inputs, metadata)
 
 
 @pytest.mark.parametrize(
@@ -130,20 +140,27 @@ def test_rockchip_filesystem(tmp_path, filesystem):
     profile = "radxa_rock-pi-e"
     dest = tmp_path / "dest"
     dest.mkdir()
-    inputs = {
-        "target": "rockchip/armv8",
-        "profile": profile,
-        "packages": [],
-        "firmware": {"filesystem": filesystem},
-        "artifacts": [
-            {
-                "type": "sysupgrade",
-                "purposes": ["upgrade"],
-                "pattern": f"*-{filesystem}-sysupgrade.img.gz",
-                "required": True,
-            }
-        ],
-    }
+    inputs = ResolvedDevice.model_validate(
+        {
+            "name": "Rock Pi E",
+            "target": "rockchip/armv8",
+            "external_packages": {},
+            "overlays": {},
+            "services": {},
+            "validation": {},
+            "profile": profile,
+            "packages": [],
+            "firmware": {"channel": "snapshot", "filesystem": filesystem},
+            "artifacts": [
+                {
+                    "type": "sysupgrade",
+                    "purposes": ["upgrade"],
+                    "pattern": f"*-{filesystem}-sysupgrade.img.gz",
+                    "required": True,
+                }
+            ],
+        }
+    )
     metadata = {"image_prefix": prefix, "revision": "r1"}
     images = []
     for fs in ["ext4", "squashfs"]:
@@ -160,7 +177,7 @@ def test_rockchip_filesystem(tmp_path, filesystem):
             }
         )
     info = {
-        "target": inputs["target"],
+        "target": inputs.target,
         "version_code": "r1",
         "profiles": {profile: {"image_prefix": prefix, "images": images}},
     }
