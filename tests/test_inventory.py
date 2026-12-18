@@ -22,6 +22,32 @@ def test_wifi_provider():
             check_capabilities(good | additional, ["wpad-mbedtls"])
 
 
+@pytest.mark.parametrize(
+    ("missing", "diagnostic"),
+    [
+        ("wpad-mbedtls", "wpad provider"),
+        ("hostapd-common", "wpad provider"),
+        ("kmod-mt7915e", "kmod-mt7915e"),
+    ],
+)
+def test_incomplete_full_wpad_inventory(missing, diagnostic):
+    installed = dict.fromkeys(
+        {"wpad-mbedtls", "hostapd-common", "kmod-mt7915e"} - {missing}, "1"
+    )
+    with pytest.raises(ValueError, match=diagnostic):
+        check_capabilities(installed, ["wpad-mbedtls"])
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=ValueError,
+    reason="Full wpad currently requires a MediaTek driver even for a different radio",
+)
+def test_full_wpad_with_realtek_driver():
+    installed = dict.fromkeys(["wpad-mbedtls", "hostapd-common", "kmod-rtw88-8822ce"], "1")
+    check_capabilities(installed, ["wpad-mbedtls"])
+
+
 def test_dependency_checks():
     with pytest.raises(ValueError, match="kmod-wireguard"):
         check_capabilities({}, ["netbird"])

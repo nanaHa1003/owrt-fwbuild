@@ -248,19 +248,18 @@ def test_release_evidence(monkeypatch, issue):
 
 
 @pytest.mark.parametrize("name", ["upx", "luci-theme-argon"])
-def test_renovate_matches(name):
-    import json
+def test_renovate_matches(name, renovate_rule):
     import re
 
-    rule = json.loads(Path("renovate.json").read_text())["customManagers"][1]
-    pattern = re.compile(rule["matchStrings"][0].replace("(?<", "(?P<"))
+    rule, dependency = renovate_rule(f"config/external/{name}.yaml")
+    assert rule["datasourceTemplate"] == "github-releases"
     version = re.compile(rule["extractVersionTemplate"].replace("(?<", "(?P<"))
     path = Path("config/external") / f"{name}.yaml"
     from openwrt_builder.config import load
     from openwrt_builder.models import External
 
     pin = load(path, External).root
-    assert pattern.findall(path.read_text()) == [(pin.repository, pin.tag[1:])]
+    assert dependency == {"depName": pin.repository, "currentValue": pin.tag[1:]}
     assert version.fullmatch(pin.tag)
     assert not version.fullmatch(pin.tag + "-rc1")
 
