@@ -1,7 +1,7 @@
 name: GL.iNet GL-MT6000
 target: mediatek/filogic
 profile: glinet_gl-mt6000
-provisional: true
+provisional: false
 firmware:
   channel: stable
   filesystem: squashfs
