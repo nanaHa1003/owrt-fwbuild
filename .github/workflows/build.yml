@@ -36,7 +36,7 @@ jobs:
     uses: ./.github/workflows/ci.yml
 
   plan:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 10
     outputs:
       matrix: ${{ steps.plan.outputs.matrix }}
@@ -109,7 +109,7 @@ jobs:
   prepare:
     needs: plan
     if: needs.plan.outputs.count != '0'
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 20
     strategy:
       fail-fast: false
@@ -150,7 +150,7 @@ jobs:
   upx-version:
     needs: plan
     if: needs.plan.outputs.check_upx == 'true'
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-26.04-arm
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -189,7 +189,7 @@ jobs:
   candidate:
     needs: [plan, prepare]
     if: "!cancelled() && needs.plan.result == 'success' && needs.plan.outputs.count != '0'"
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 45
     strategy:
       fail-fast: false
@@ -261,7 +261,7 @@ jobs:
   firmware-checks:
     if: always()
     needs: [checks, plan, candidate, upx-version]
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     steps:
       - name: Reject cancelled workflows
         if: cancelled()
@@ -308,7 +308,7 @@ jobs:
       inputs.full_stable &&
       !inputs.publish &&
       needs.plan.outputs.count != '0'
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -357,7 +357,7 @@ jobs:
       needs.plan.outputs.releases != '' && needs.plan.outputs.releases != '[]'
     permissions:
       contents: write
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 10
     concurrency:
       group: firmware-publication
