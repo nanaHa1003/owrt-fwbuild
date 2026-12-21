@@ -139,6 +139,16 @@
         "major"
       ],
       "dependencyDashboardApproval": true
+    },
+    {
+      "description": "Automatically merge verified OpenWrt stable patch releases",
+      "matchManagers": ["custom.regex"],
+      "matchDatasources": ["github-releases"],
+      "matchPackageNames": ["openwrt/openwrt"],
+      "matchUpdateTypes": ["patch"],
+      "automerge": true,
+      "automergeType": "pr",
+      "platformAutomerge": false
     }
   ]
 }
