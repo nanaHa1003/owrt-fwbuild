@@ -52,4 +52,4 @@ jobs:
           package-manager-cache: false
       - name: Validate the Renovate repository configuration
         if: steps.changes.outputs.validate == 'true'
-        run: npx --yes --package=renovate@45.38.0 -- renovate-config-validator --strict --no-global renovate.json
+        run: npx --yes --package=renovate@45.44.5 -- renovate-config-validator --strict --no-global renovate.json
