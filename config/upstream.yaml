@@ -1,5 +1,5 @@
 stable:
-  version: "25.12.6"
+  version: "25.12.7"
   base_url: https://downloads.openwrt.org/releases
 snapshot:
   base_url: https://downloads.openwrt.org/snapshots
