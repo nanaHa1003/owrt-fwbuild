@@ -16,8 +16,11 @@ isolated because feed contents, package signatures and kernel ABI can change.
 
 The plan groups profiles by target and upstream version or snapshot channel.
 Each preparation job authenticates the index and archive checksum, restores
-or fetches the archive, then uploads only the signed metadata as a pin for
-this attempt. Consumers verify the pin and the archive again. Cache keys
+or fetches the archive, then uploads only the signed metadata as a pin named
+for the builder within the run. Retrying an individual build can reuse that
+pin. Rerunning preparation replaces it. Builds verify the pin and archive
+again. Preview and publication verify the pin against each build record and
+require a complete set of firmware from the current attempt. Cache keys
 include the ref, builder and signed archive SHA256. PR caches cannot seed
 main. A cache miss or corruption falls back to that exact signed digest.
 Concurrent workflows may each fetch on a cold miss. A rotated archive, lost

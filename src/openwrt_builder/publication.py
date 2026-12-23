@@ -176,7 +176,7 @@ def authorize(record: dict, device: str, env: dict) -> None:
         raise ValueError("Publication denied for this event or channel")
 
 
-def verify_builder(record: dict, config, attempt: str) -> None:
+def verify_builder(record: dict, config) -> None:
     stable = record["channel"] == "stable"
     version = record["version"] if stable else "snapshot"
     target = record["target"]
@@ -185,14 +185,17 @@ def verify_builder(record: dict, config, attempt: str) -> None:
     if root.parent.is_symlink():
         raise ValueError("Invalid pin workspace")
     pins = artifact_directories(root)
+    known_pins = {
+        f"pin-{builder_version}-{device['target'].replace('/', '-')}"
+        for device in config.devices.values()
+        for builder_version in (config.upstream.stable.version, "snapshot")
+    }
     for path in pins:
-        if path != root and not (
-            path.name.startswith("pin-") and path.name.endswith(f"-{attempt}")
-        ):
+        if path != root and path.name not in known_pins:
             raise ValueError("Unexpected pin directory name")
         if regular_files(path) != {"sha256sums", "sha256sums.sig", "profiles.json"}:
             raise ValueError("Missing or unexpected pin files")
-    pin = root if pins == [root] else root / f"pin-{key}-{attempt}"
+    pin = root if pins == [root] else root / f"pin-{key}"
     if pin not in pins:
         raise ValueError("Missing required builder pin")
     index, _, archive, sums = target_index(
@@ -265,7 +268,7 @@ def stage(
                 verify_member(record, device, env, candidate=True)
             else:
                 authorize(record, device, env)
-            verify_builder(record, config, env["GITHUB_RUN_ATTEMPT"])
+            verify_builder(record, config)
             revisions.add(record["revision"])
             checksum = record["imagebuilder_sha256"]
             if (
