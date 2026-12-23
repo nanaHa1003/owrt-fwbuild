@@ -151,8 +151,9 @@ deployment.
 
 ## Hosted test candidates
 
-The **Firmware candidates** workflow uploads `plan.json` and runs a separate
-job for each selected device. Use **Actions → Firmware candidates → Run workflow**
+The **Firmware candidates** workflow uploads `plan.json` as
+`firmware-plan-<attempt>` and runs a separate job for each selected device.
+Use **Actions → Firmware candidates → Run workflow**
 with `bpi-r4-pro-4e` for a manual snapshot or `gl-mt6000` for stable. Keep
 `channel` set to `configured` unless testing an override. The build record
 keeps both channels. Set `build_enabled: false` to validate a profile without
@@ -174,14 +175,13 @@ as untrusted test output. Static checks cannot verify boot or flash layout.
 ### Retry and recovery
 
 In **Actions → Firmware candidates**, open the failed run and inspect the
-first failing step. For a transient failure, choose **Re-run all jobs**.
-Each attempt needs its own signed metadata, for example
-`pin-25.12.6-mediatek-filogic-2` for attempt 2. Retrying a candidate alone
-increments the attempt without rerunning preparation, so that pin may be
-missing even with a warm archive cache. Never substitute an earlier pin.
-For a signature, profile, manifest or image mismatch, stop and investigate
-the inputs. Never bypass these checks. If publication failed, rerun the
-whole workflow so the candidate and publisher share the same attempt.
+first failing step. A device candidate can be retried on its own while its
+signed pin is available in the same run. The pin name, such as
+`pin-25.12.7-mediatek-filogic`, stays the same when the attempt increments.
+For an aggregate preview or publication, choose **Re-run all jobs** so the
+complete set of images comes from the same attempt. A full retry also
+refreshes missing or expired pins. For a signature, profile, manifest or
+image mismatch, stop and investigate the inputs.
 
 The main branch checks affected stable candidates after merge. An eligible
 stable image change rebuilds the complete stable release set. Verify the
@@ -314,7 +314,8 @@ leave `publish` unchecked. This works with publication disabled. Inspect
 build and preview with a summary. A missing expected member fails the run.
 
 After checks pass, the read-only preview verifies the current attempt's
-candidate bundles and signed pins. Download `stable-preview-<attempt>`
+candidate bundles against signed pins from the same run. Download
+`stable-preview-<attempt>`
 for `release.json` (null tag), device-prefixed metadata and `sha256sums`.
 To check the complete inventory on Linux, copy only the named images from
 the same attempt's candidate artifacts into the extracted preview directory
@@ -337,7 +338,7 @@ unpublished. GitHub processes these reads and the final publication request
 separately, so a ref can still move between them.
 A failed upload may leave a tag or draft. Inspect the
 failure and rerun **all jobs** to refresh pins and rebuild every member.
-Earlier candidates and tags are never reused. Review source distribution
+Publishing requires fresh images and a fresh tag. Review source distribution
 obligations and access to main before promoting a device.
 
 ### Preview retention

@@ -48,7 +48,7 @@ def signed_workspace(tmp_path_factory, monkeypatch):
             suffix = target.replace("/", "-")
             pin = pins
             if named or len(targets) > 1:
-                pin /= f"pin-{version.lower()}-{suffix}-1"
+                pin /= f"pin-{version.lower()}-{suffix}"
             pin.mkdir(parents=True)
             index = {
                 "target": target,
@@ -522,7 +522,9 @@ def fleet(bundle, tmp_path_factory, signed_workspace):
     ],
 )
 @pytest.mark.parametrize("preview", [False, True])
-def test_invalid_set_never_writes(fleet, problem, monkeypatch, preview, tmp_path_factory):
+def test_invalid_set_never_writes(
+    fleet, problem, monkeypatch, preview, tmp_path_factory, signed_workspace
+):
     monkeypatch.setattr(publication, "gh", lambda *args: pytest.fail("Unexpected write"))
     monkeypatch.setattr(
         publication, "list_pages", lambda *args: pytest.fail("Unexpected API call")
@@ -555,6 +557,7 @@ def test_invalid_set_never_writes(fleet, problem, monkeypatch, preview, tmp_path
         update_record(path, device="rock-pi-e")
         config = publication.resolve(path)
         config.devices["rock-pi-e"] = config.devices[DEVICE]
+        signed_workspace(config.devices)
         fleet[1] = path
         match = "collision"
     else:
@@ -716,15 +719,19 @@ def test_fixed_gate(count, status, passed):
         ),
         MEMBERS="[]",
         BUILDERS=json.dumps({"include": [{"builder": "a"}] if count == "1" else []}),
+        PREPARE="success" if count == "1" else "skipped",
         CANDIDATE=status,
     )
     result = subprocess.run(["bash", "-c", gate["steps"][-1]["run"]], env=env)
     assert (result.returncode == 0) == passed
     if passed:
-        for key in ("PLAN", "CHECKS", "MATRIX", "BUILDERS", "MEMBERS", "UPX_RESULT"):
+        for key in ("PLAN", "CHECKS", "MATRIX", "BUILDERS", "MEMBERS", "UPX_RESULT", "PREPARE"):
             assert subprocess.run(
                 ["bash", "-c", gate["steps"][-1]["run"]], env=env | {key: ""}
             ).returncode
+        assert subprocess.run(
+            ["bash", "-c", gate["steps"][-1]["run"]], env=env | {"PREPARE": "failure"}
+        ).returncode
 
 
 def test_explicit_snapshot_prerelease(bundle, monkeypatch, signed_workspace):
@@ -821,8 +828,32 @@ def test_preview_workflow():
     steps = str(job["steps"])
     assert "--preview-dir" in steps and "--apply" not in steps
     assert "GH_TOKEN" not in steps
-    for prefix in ("pin", "candidate"):
-        assert prefix + "-*-${{ github.run_attempt }}" in steps
+    assert "candidate-*-${{ github.run_attempt }}" in steps
+
+
+def test_workflow_retry_artifacts():
+    jobs = YAML(typ="safe", pure=True).load(Path(".github/workflows/build.yml"))["jobs"]
+
+    def inputs(job, action, path):
+        return next(
+            step["with"]
+            for step in jobs[job]["steps"]
+            if step.get("uses", "").startswith(f"actions/{action}-artifact@")
+            and step["with"]["path"] == path
+        )
+
+    plan = inputs("plan", "upload", "plan.json")
+    assert plan["name"] == "firmware-plan-${{ github.run_attempt }}"
+    pin = inputs("prepare", "upload", "work/pin/")
+    assert pin["name"] == "pin-${{ matrix.builder }}"
+    assert pin["overwrite"] is True
+    assert inputs("candidate", "download", "work/pin")["name"] == pin["name"]
+    for job, kind in (("preview", "candidate"), ("publish", "release")):
+        assert inputs(job, "download", "work/pins")["pattern"] == "pin-*"
+        assert (
+            inputs(job, "download", "${{ runner.temp }}/bundle")["pattern"]
+            == f"{kind}-*-${{{{ github.run_attempt }}}}"
+        )
 
 
 @pytest.mark.parametrize("preview", [True, False])
@@ -847,10 +878,15 @@ def test_download_layouts(fleet, signed_workspace, monkeypatch, members, extra_p
     prepared = devices if extra_pin else {k: devices[k] for k in members}
     work = signed_workspace(prepared)
     env = preview_inputs(paths) if preview else ENV
+    # The second attempt can reuse the first attempt's pin, but every image
+    # in the matching preview or publication set must have been rebuilt.
+    env = env | {"GITHUB_RUN_ATTEMPT": "2"}
     root = work / "bundle"
     prefix = "candidate" if preview else "release"
     for path in paths:
-        copytree(path, root if len(paths) == 1 else root / f"{prefix}-{path.name}-1")
+        download = root if len(paths) == 1 else root / f"{prefix}-{path.name}-2"
+        copytree(path, download)
+        update_record(download, run_attempt="2")
     output = work / "out"
     output.mkdir()
     writes = []
@@ -879,7 +915,7 @@ def test_download_layouts(fleet, signed_workspace, monkeypatch, members, extra_p
         "bundle_link",
         "pin_link",
         "directory_link",
-        "wrong_attempt",
+        "unexpected_pin_name",
         "bad_signature",
         "changed_profiles",
         "target",
@@ -925,7 +961,7 @@ def test_invalid_downloads_block_writes(fleet, signed_workspace, monkeypatch, fa
     elif failure == "directory_link":
         root.rename(work / "original")
         root.symlink_to(work / "original", target_is_directory=True)
-    elif failure == "wrong_attempt":
+    elif failure == "unexpected_pin_name":
         pin.rename(work / "old")
         pin.mkdir()
         (work / "old").rename(pin / "pin-25.12.6-mediatek-filogic-2")

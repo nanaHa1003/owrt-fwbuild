@@ -102,7 +102,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: firmware-plan
+          name: firmware-plan-${{ github.run_attempt }}
           path: plan.json
           retention-days: 3
 
@@ -261,7 +261,7 @@ jobs:
 
   firmware-checks:
     if: always()
-    needs: [checks, plan, candidate, upx-version]
+    needs: [checks, plan, prepare, candidate, upx-version]
     runs-on: ubuntu-26.04
     steps:
       - name: Reject cancelled workflows
@@ -277,6 +277,7 @@ jobs:
           MATRIX: ${{ needs.plan.outputs.matrix }}
           MEMBERS: ${{ needs.plan.outputs.releases }}
           BUILDERS: ${{ needs.plan.outputs.builders }}
+          PREPARE: ${{ needs.prepare.result }}
           CANDIDATE: ${{ needs.candidate.result }}
         run: |
           set -eu
@@ -294,9 +295,9 @@ jobs:
             all($matrix.include[]; (.publish | type == "boolean") and
               (.publish == false or (.migration == false and .provisional == false)))'
           if [[ "$COUNT" == 0 ]]; then
-            [[ "$CANDIDATE" == skipped ]]
+            [[ "$PREPARE" == skipped && "$CANDIDATE" == skipped ]]
           else
-            [[ "$CANDIDATE" == success ]]
+            [[ "$PREPARE" == success && "$CANDIDATE" == success ]]
           fi
 
   preview:
@@ -325,7 +326,7 @@ jobs:
           path: ${{ runner.temp }}/bundle
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: pin-*-${{ github.run_attempt }}
+          pattern: pin-*
           path: work/pins
       - name: Verify and assemble full stable candidates without publishing
         env:
@@ -377,7 +378,7 @@ jobs:
           path: ${{ runner.temp }}/bundle
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: pin-*-${{ github.run_attempt }}
+          pattern: pin-*
           path: work/pins
       - name: Publish verified files from this run
         env:

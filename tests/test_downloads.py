@@ -91,7 +91,7 @@ def test_signed_pin_consumption(root, monkeypatch):
     assert upstream.ensure_archive(url, cached, signed) == expected
     from shutil import copytree
 
-    saved = copytree(pin, root / f"work/pins/pin-{version}-test-target-1")
+    saved = copytree(pin, root / f"work/pins/pin-{version}-test-target")
     record = {
         **inputs,
         "version": version,
@@ -100,14 +100,12 @@ def test_signed_pin_consumption(root, monkeypatch):
         "image_prefix": "test",
         "imagebuilder_sha256": expected,
     }
-    verify_builder(record, config, "1")
-    with pytest.raises(ValueError, match="Unexpected pin directory name"):
-        verify_builder(record, config, "2")
+    verify_builder(record, config)
     with pytest.raises(ValueError, match="signed builder"):
-        verify_builder(record | {"imagebuilder_sha256": "b" * 64}, config, "1")
+        verify_builder(record | {"imagebuilder_sha256": "b" * 64}, config)
     (saved / "profiles.json").write_bytes(b"tampered")
     with pytest.raises(ValueError, match="profile checksum"):
-        verify_builder(record, config, "1")
+        verify_builder(record, config)
     files[archive] = b"changed upstream"
     assert (
         upstream.fetch(root, config.upstream, config.resolved_devices["gl-mt6000"])[1][
